@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenSource Clipping Studio</title>
+    <meta name="description" content="AI Auto-Clipper & Teaser Generator — Turn long videos into viral short-form clips" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  </head>
+  <body style="background:#0a0a0f;color:#f0f0f5;margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+    <div id="root">
+      <div style="display:flex;align-items:center;justify-content:center;min-height:100vh;flex-direction:column;gap:12px;padding:24px;text-align:center;">
+        <div style="font-size:20px;font-weight:700;color:#a78bfa;">🎬 OpenSource Clipping Studio</div>
+        <div id="boot-status" style="font-size:13px;color:#9ca3af;">Memuat antarmuka...</div>
+      </div>
+    </div>
+    <script>
+      window.addEventListener('error', function (e) {
+        var el = document.getElementById('boot-status');
+        if (el) el.textContent = 'Error: ' + (e.message || 'Gagal memuat skrip');
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var el = document.getElementById('boot-status');
+        if (el) el.textContent = 'Error: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason));
+      });
+    </script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
