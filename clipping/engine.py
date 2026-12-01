@@ -840,6 +840,12 @@ SEGMENT-BASED TRIMMING (KEEP SEGMENTS — WAJIB):
 - Jika seluruh durasi klip sudah padat dan menarik, cukup buat 1 segment yang mencakup seluruh durasi.{_silence_hint}
 - Isi field "keep_segments" sebagai array dari objek (start_time, end_time).
 """
+    # Build optional Highlight Reel sports/action addendum (only when explicitly enabled)
+    _highlight_reel_prompt = ""
+    if cfg and getattr(cfg, "job_mode", "clipper") == "highlight_reel":
+        from . import highlight_reel as _hr_mod
+        _highlight_reel_prompt = _hr_mod.get_highlight_reel_prompt_addendum(cfg)
+
     return f"""
 Kamu adalah Art Director, Editor Video, dan Strategist Metadata Short-Form Content untuk TikTok, Reels, dan YouTube Shorts.
 
@@ -1078,7 +1084,7 @@ ATURAN OUTPUT:
 - Jangan beri penjelasan apa pun di luar JSON.
 - Semua field wajib terisi.
 - Jika ragu, prioritaskan akurasi isi klip daripada kreativitas berlebihan.
-{_hook_v2_prompt}{_segment_prompt}
+{_hook_v2_prompt}{_segment_prompt}{_highlight_reel_prompt}
 
 STRUKTUR JSON WAJIB (Ikuti nama field ini secara kaku):
 [

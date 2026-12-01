@@ -3,6 +3,8 @@ import Dashboard from './pages/Dashboard'
 import NewJob from './pages/NewJob'
 import JobDetail from './pages/JobDetail'
 import Settings from './pages/Settings'
+import Schedule from './pages/Schedule'
+import ImageStudio from './pages/ImageStudio'
 
 function App() {
   const location = useLocation()
@@ -23,6 +25,14 @@ function App() {
           <NavLink to="/new" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             <span className="icon">➕</span>
             New Job
+          </NavLink>
+          <NavLink to="/schedule" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+            <span className="icon">📅</span>
+            Scheduler
+          </NavLink>
+          <NavLink to="/images" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+            <span className="icon">🎨</span>
+            Gambar AI
           </NavLink>
           <NavLink to="/settings" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             <span className="icon">⚙️</span>
@@ -45,6 +55,8 @@ function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/new" element={<NewJob />} />
           <Route path="/job/:jobId" element={<JobDetail />} />
+          <Route path="/schedule" element={<Schedule />} />
+          <Route path="/images" element={<ImageStudio />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="*" element={<Dashboard />} />
         </Routes>

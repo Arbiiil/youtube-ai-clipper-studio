@@ -1,12 +1,21 @@
 import { useState, useEffect } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { fetchJob, deleteJob, createSSEConnection, resolveMediaUrl } from '../api'
+import {
+  fetchJob,
+  deleteJob,
+  createSSEConnection,
+  resolveMediaUrl,
+  submitJobReview,
+  updateClipHook,
+  createSchedule,
+} from '../api'
 
 const STEPS = [
   { key: 'download', label: 'Download' },
   { key: 'transcribe', label: 'Transcribe' },
   { key: 'analyze', label: 'AI Analysis' },
   { key: 'metadata', label: 'Metadata' },
+  { key: 'review', label: 'Review' },
   { key: 'render', label: 'Render' },
   { key: 'done', label: 'Done' },
 ]
@@ -18,6 +27,11 @@ function JobDetail() {
   const [loading, setLoading] = useState(true)
   const [copiedRank, setCopiedRank] = useState(null)
   const [busyAction, setBusyAction] = useState(false)
+  const [reviewDraft, setReviewDraft] = useState([])
+  const [hookEditorRank, setHookEditorRank] = useState(null)
+  const [hookForm, setHookForm] = useState({ template: 'quote', text: '', subtitle: '', audio_sfx: 'auto', team_a: 'HOME', team_b: 'AWAY', score_a: '0', score_b: '0', clock: 'LIVE' })
+  const [platformTab, setPlatformTab] = useState({})
+  const [actionNotice, setActionNotice] = useState('')
 
   useEffect(() => {
     let sse = null
@@ -28,9 +42,9 @@ function JobDetail() {
         setJob(data)
 
         const terminal = ['completed', 'failed', 'cancelled']
-        if (!terminal.includes(data.status)) {
+        if (!terminal.includes(data.status) && data.status !== 'awaiting_review') {
           sse = createSSEConnection(jobId, (event) => {
-            if (['completed', 'failed', 'cancelled'].includes(event.type)) {
+            if (['completed', 'failed', 'cancelled', 'awaiting_review'].includes(event.type)) {
               fetchJob(jobId).then(setJob)
             } else if (event.type === 'progress') {
               setJob(prev => prev ? { ...prev, status: event.status, progress: event.progress, error: event.error } : prev)
@@ -49,8 +63,29 @@ function JobDetail() {
   }, [jobId])
 
   useEffect(() => {
+    if (job?.status === 'awaiting_review' && Array.isArray(job.candidate_clips)) {
+      setReviewDraft(prev => {
+        if (prev.length === job.candidate_clips.length && prev.length > 0) return prev
+        return job.candidate_clips.map(c => ({
+          rank: c.rank,
+          approved: c.approved !== false,
+          viral_score: c.viral_score,
+          alasan: c.alasan || '',
+          title_indonesia: c.title_indonesia || '',
+          title_inggris: c.title_inggris || '',
+          start_time: c.start_time,
+          end_time: c.end_time,
+          hook_template: c.hook_template_config?.template || job.config?.hook_template || 'none',
+          hook_template_text: c.hook_template_config?.text || c.title_indonesia || '',
+          hook_audio_sfx: c.hook_template_config?.audio_sfx || 'auto',
+        }))
+      })
+    }
+  }, [job?.status, job?.candidate_clips])
+
+  useEffect(() => {
     if (!job) return
-    const terminal = ['completed', 'failed', 'cancelled']
+    const terminal = ['completed', 'failed', 'cancelled', 'awaiting_review']
     if (terminal.includes(job.status)) return
 
     const interval = setInterval(async () => {
@@ -81,16 +116,88 @@ function JobDetail() {
     }
   }
 
-  const copyCaption = (clip) => {
+  const copyCaption = (clip, platform = null) => {
     const meta = clip.metadata || {}
-    const parts = [
-      clip.title || clip.title_en || '',
-      meta.tiktok_caption || meta.youtube_description || '',
-      Array.isArray(meta.youtube_tags) ? meta.youtube_tags.map(t => `#${String(t).replace(/^#/, '')}`).join(' ') : '',
-    ].filter(Boolean)
-    navigator.clipboard?.writeText(parts.join('\n\n'))
-    setCopiedRank(clip.rank)
+    const pc = meta.platform_captions || {}
+    let text = ''
+    if (platform && pc[platform]) {
+      text = pc[platform].caption || pc[platform].title || ''
+    } else {
+      const parts = [
+        clip.title || clip.title_en || '',
+        meta.tiktok_caption_final || meta.tiktok_caption || meta.youtube_description_final || '',
+        Array.isArray(meta.youtube_tags_final) ? meta.youtube_tags_final.map(t => `#${String(t).replace(/^#/, '')}`).join(' ') : '',
+      ].filter(Boolean)
+      text = parts.join('\n\n')
+    }
+    navigator.clipboard?.writeText(text)
+    setCopiedRank(`${clip.rank}-${platform || 'all'}`)
     setTimeout(() => setCopiedRank(null), 2000)
+  }
+
+  const handleSubmitReview = async () => {
+    const selected = reviewDraft.filter(c => c.approved)
+    if (selected.length === 0) {
+      setActionNotice('⚠️ Pilih minimal 1 kandidat klip untuk dirender.')
+      return
+    }
+    setBusyAction(true)
+    setActionNotice('')
+    try {
+      const updated = await submitJobReview(job.id, reviewDraft.map(c => ({
+        rank: c.rank,
+        approved: c.approved,
+        title_indonesia: c.title_indonesia,
+        title_inggris: c.title_inggris,
+        start_time: Number(c.start_time),
+        end_time: Number(c.end_time),
+        hook_template: c.hook_template,
+        hook_template_text: c.hook_template_text,
+        hook_audio_sfx: c.hook_audio_sfx,
+      })))
+      setJob(updated)
+      setActionNotice(`✅ Mulai merender ${selected.length} klip terpilih!`)
+    } catch (err) {
+      setActionNotice(`⚠️ ${err.message}`)
+    } finally {
+      setBusyAction(false)
+    }
+  }
+
+  const handleApplyHookEdit = async (rank) => {
+    setBusyAction(true)
+    setActionNotice('')
+    try {
+      const updated = await updateClipHook(job.id, rank, hookForm)
+      setJob(updated)
+      setHookEditorRank(null)
+      setActionNotice(`✅ Hook Template (${hookForm.template}) sedang diterapkan ke Klip #${rank}...`)
+    } catch (err) {
+      setActionNotice(`⚠️ ${err.message}`)
+    } finally {
+      setBusyAction(false)
+    }
+  }
+
+  const handleQuickSchedule = async (clip) => {
+    setBusyAction(true)
+    setActionNotice('')
+    try {
+      const nextHour = new Date(Date.now() + 3600 * 1000).toISOString()
+      await createSchedule({
+        job_id: job.id,
+        clip_rank: clip.rank,
+        clip_filename: clip.filename,
+        platforms: ['youtube', 'tiktok', 'instagram', 'facebook', 'threads'],
+        scheduled_at: nextHour,
+        title: clip.title || clip.title_en || `Clip #${clip.rank}`,
+      })
+      setActionNotice(`📅 Klip #${clip.rank} dijadwalkan ke 5 platform! Lihat di menu Scheduler.`)
+    } catch (err) {
+      setActionNotice(`⚠️ ${err.message}`)
+    } finally {
+      setBusyAction(false)
+    }
   }
 
   if (loading) return <div className="empty-state"><div className="spinner"></div></div>
@@ -199,6 +306,73 @@ function JobDetail() {
         </div>
       )}
 
+      {actionNotice && (
+        <div className="card" style={{ marginBottom: '16px', fontSize: '13px' }}>{actionNotice}</div>
+      )}
+
+      {/* Pre-Render Review Panel ("Cek dulu sebelum dirender") */}
+      {job.status === 'awaiting_review' && reviewDraft.length > 0 && (
+        <div className="card" style={{ marginBottom: '20px', borderColor: 'rgba(99,102,241,0.45)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}>
+            <div>
+              <h3 style={{ fontSize: '16px', fontWeight: 700 }}>👀 Review Kandidat Klip Sebelum Dirender</h3>
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                Simpan yang kamu mau, buang sisanya. Hanya klip yang dicentang yang akan dirender.
+              </p>
+            </div>
+            <button type="button" className="btn btn-primary" disabled={busyAction} onClick={handleSubmitReview}>
+              🎬 Render {reviewDraft.filter(c => c.approved).length} Klip Terpilih
+            </button>
+          </div>
+          <div style={{ display: 'grid', gap: '12px' }}>
+            {reviewDraft.map((cand, idx) => (
+              <div key={cand.rank} style={{ padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color)', opacity: cand.approved ? 1 : 0.55 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={cand.approved}
+                      onChange={(e) => setReviewDraft(prev => prev.map((it, i) => i === idx ? { ...it, approved: e.target.checked } : it))}
+                    />
+                    Rank #{cand.rank}
+                    <span className="viral-score">🔥 Skor Viral: {cand.viral_score ?? '-'}</span>
+                  </label>
+                  <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                    ⏱️ {Number(cand.start_time || 0).toFixed(1)}s → {Number(cand.end_time || 0).toFixed(1)}s
+                  </span>
+                </div>
+                {cand.alasan && <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' }}>💡 {cand.alasan}</p>}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+                  <input
+                    className="form-input"
+                    value={cand.title_indonesia}
+                    placeholder="Judul klip"
+                    onChange={(e) => setReviewDraft(prev => prev.map((it, i) => i === idx ? { ...it, title_indonesia: e.target.value } : it))}
+                  />
+                  <select
+                    className="form-select"
+                    value={cand.hook_template}
+                    onChange={(e) => setReviewDraft(prev => prev.map((it, i) => i === idx ? { ...it, hook_template: e.target.value } : it))}
+                  >
+                    <option value="none">Hook: Standar</option>
+                    <option value="quote">Hook: Quote Card</option>
+                    <option value="typewriter">Hook: Typewriter</option>
+                    <option value="breaking_news">Hook: Breaking News</option>
+                    <option value="scoreboard">Hook: Papan Skor</option>
+                  </select>
+                  <input
+                    className="form-input"
+                    value={cand.hook_template_text}
+                    placeholder="Teks hook di layar"
+                    onChange={(e) => setReviewDraft(prev => prev.map((it, i) => i === idx ? { ...it, hook_template_text: e.target.value } : it))}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Clips */}
       {job.clips && job.clips.length > 0 && (
         <>
@@ -206,28 +380,112 @@ function JobDetail() {
             🎞️ Generated Clips ({job.clips.length})
           </h3>
           <div className="clip-grid">
-            {job.clips.map((clip, i) => (
-              <div key={i} className="clip-card">
-                <video className="clip-video" controls preload="metadata" poster={resolveMediaUrl(clip.thumbnail_url) || undefined} src={resolveMediaUrl(clip.download_url)} />
-                <div className="clip-body">
-                  <div className="clip-title">{clip.title || clip.title_en || `Clip ${clip.rank}`}</div>
-                  <div className="clip-stats">
-                    {clip.viral_score && <span className="viral-score">🔥 {clip.viral_score}</span>}
-                    {clip.duration && <span>{Math.round(clip.duration)}s</span>}
-                    <span>Rank #{clip.rank}</span>
-                  </div>
-                  <div className="clip-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    <a href={resolveMediaUrl(clip.download_url)} download className="btn btn-primary btn-sm">⬇️ Download MP4</a>
-                    {clip.thumbnail_url && (
-                      <a href={resolveMediaUrl(clip.thumbnail_url)} download className="btn btn-secondary btn-sm">🖼️ Thumb</a>
+            {job.clips.map((clip, i) => {
+              const activePl = platformTab[clip.rank] || 'youtube'
+              const pc = clip.metadata?.platform_captions || {}
+              return (
+                <div key={i} className="clip-card">
+                  <video className="clip-video" controls preload="metadata" poster={resolveMediaUrl(clip.thumbnail_url) || undefined} src={resolveMediaUrl(clip.download_url)} />
+                  <div className="clip-body">
+                    <div className="clip-title">{clip.title || clip.title_en || `Clip ${clip.rank}`}</div>
+                    <div className="clip-stats">
+                      {clip.viral_score != null && <span className="viral-score">🔥 Viral {clip.viral_score}</span>}
+                      {clip.duration && <span>{Math.round(clip.duration)}s</span>}
+                      <span>Rank #{clip.rank}</span>
+                    </div>
+                    {clip.metadata?.alasan && (
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
+                        💡 {clip.metadata.alasan}
+                      </div>
                     )}
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyCaption(clip)}>
-                      {copiedRank === clip.rank ? '✅ Copied' : '📋 Copy Caption'}
-                    </button>
+                    {/* 5-Platform Captions Preview */}
+                    {Object.keys(pc).length > 0 && (
+                      <div style={{ marginBottom: '10px', padding: '8px', borderRadius: '8px', background: 'rgba(255,255,255,0.03)' }}>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                          {['youtube', 'tiktok', 'instagram', 'facebook', 'threads'].map(pl => (
+                            <button
+                              key={pl}
+                              type="button"
+                              className={`btn btn-sm ${activePl === pl ? 'btn-primary' : 'btn-ghost'}`}
+                              style={{ padding: '2px 7px', fontSize: '10px' }}
+                              onClick={() => setPlatformTab(prev => ({ ...prev, [clip.rank]: pl }))}
+                            >
+                              {pl.toUpperCase()}
+                            </button>
+                          ))}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', maxHeight: '72px', overflowY: 'auto' }}>
+                          {pc[activePl]?.caption || pc[activePl]?.title || '-'}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="clip-actions" style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <a href={resolveMediaUrl(clip.download_url)} download className="btn btn-primary btn-sm">⬇️ MP4</a>
+                      {clip.thumbnail_url && (
+                        <a href={resolveMediaUrl(clip.thumbnail_url)} download className="btn btn-secondary btn-sm">🖼️ Thumb</a>
+                      )}
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => copyCaption(clip, Object.keys(pc).length ? activePl : null)}>
+                        {copiedRank === `${clip.rank}-${Object.keys(pc).length ? activePl : 'all'}` ? '✅ Copied' : `📋 Copy ${Object.keys(pc).length ? activePl.toUpperCase() : 'Caption'}`}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setHookEditorRank(hookEditorRank === clip.rank ? null : clip.rank)
+                          const cur = clip.metadata?.hook_template_config || {}
+                          setHookForm({
+                            template: cur.template && cur.template !== 'none' ? cur.template : 'quote',
+                            text: cur.text || clip.title || '',
+                            subtitle: cur.subtitle || '',
+                            audio_sfx: cur.audio_sfx || 'auto',
+                            team_a: cur.team_a || 'HOME',
+                            team_b: cur.team_b || 'AWAY',
+                            score_a: cur.score_a || '0',
+                            score_b: cur.score_b || '0',
+                            clock: cur.clock || 'LIVE',
+                          })
+                        }}
+                      >
+                        🎣 Edit Hook
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={busyAction} onClick={() => handleQuickSchedule(clip)}>
+                        📅 Jadwalkan
+                      </button>
+                    </div>
+
+                    {/* Inline Quick Hook Editor (no complex timeline!) */}
+                    {hookEditorRank === clip.rank && (
+                      <div style={{ marginTop: '10px', padding: '10px', borderRadius: '8px', border: '1px solid rgba(99,102,241,0.35)' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>🎣 Quick Hook Editor</div>
+                        <div style={{ display: 'grid', gap: '6px' }}>
+                          <select className="form-select" value={hookForm.template} onChange={(e) => setHookForm(f => ({ ...f, template: e.target.value }))}>
+                            <option value="quote">Quote Card</option>
+                            <option value="typewriter">Typewriter</option>
+                            <option value="breaking_news">Breaking News</option>
+                            <option value="scoreboard">Papan Skor</option>
+                            <option value="none">Tanpa Template</option>
+                          </select>
+                          <input className="form-input" placeholder="Teks hook" value={hookForm.text} onChange={(e) => setHookForm(f => ({ ...f, text: e.target.value }))} />
+                          <input className="form-input" placeholder="Subteks / Penulis / Ticker" value={hookForm.subtitle} onChange={(e) => setHookForm(f => ({ ...f, subtitle: e.target.value }))} />
+                          <select className="form-select" value={hookForm.audio_sfx} onChange={(e) => setHookForm(f => ({ ...f, audio_sfx: e.target.value }))}>
+                            <option value="auto">Audio Hook: Otomatis</option>
+                            <option value="whoosh">Whoosh</option>
+                            <option value="typewriter">Typewriter</option>
+                            <option value="news_chime">News Chime</option>
+                            <option value="whistle">Whistle</option>
+                            <option value="none">Tanpa Audio SFX</option>
+                          </select>
+                          <button type="button" className="btn btn-primary btn-sm" disabled={busyAction} onClick={() => handleApplyHookEdit(clip.rank)}>
+                            💾 Simpan & Re-render Hook
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </>
       )}

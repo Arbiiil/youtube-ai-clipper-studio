@@ -29,7 +29,7 @@ if os.environ.get("PYTHON_DOTENV_DISABLED") != "1":
 
 from scripts.studio_logging import configure_logging, log_event
 
-from .routes import jobs, files, settings
+from .routes import jobs, files, settings, schedule, images
 from . import worker
 from .logging_middleware import RequestLoggingMiddleware
 
@@ -82,6 +82,8 @@ app.add_middleware(RequestLoggingMiddleware)
 app.include_router(jobs.router)
 app.include_router(files.router)
 app.include_router(settings.router)
+app.include_router(schedule.router)
+app.include_router(images.router)
 
 
 @app.get("/api/info")

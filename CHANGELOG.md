@@ -8,6 +8,16 @@ All notable changes to the **OpenSource Clipping** project will be documented in
 - **Patch (x.y.Z)**: Incremented for backward-compatible bug fixes or minor patches.
 
 
+## [v1.17.0]
+
+### Added
+- **Creative Modes (`--job-mode` / Studio Tabs)**: Added **Highlight Reel** mode (sports/action curation + OpenCV ball/action motion-centroid tracking via `clipping/studio/motion_tracking.py` + optional single-file reel compilation in `clipping/highlight_reel.py`) and **Story Recap** mode (`clipping/story_recap.py`, summarizes a long video into one cohesive narrated short with `edge-tts` + stitched scenes + burned-in subtitles).
+- **Pre-Render Review Mode ("Review Dulu")**: Added `review_before_render` option, `awaiting_review` job status (restart-safe), `GET /api/jobs/{id}/candidates`, and `POST /api/jobs/{id}/review` so users can inspect Virality Scores, discard/approve candidates, edit titles/timestamps/hooks, and render only approved clips.
+- **Ready-to-Use Hook Templates & Quick Hook Editor**: Added `clipping/studio/hook_templates.py` with 4 visual templates (`quote`, `typewriter`, `breaking_news`, `scoreboard`), FFmpeg lavfi-synthesized audio hook SFX (`whoosh`, `typewriter`, `news_chime`, `whistle`), and `POST /api/jobs/{id}/clips/{rank}/hook` to edit & re-render hooks without a timeline.
+- **5-Platform Captions & Multi-Platform Posting Scheduler**: Extended `clipping/metadata.py` with ready-to-post `platform_captions` for YouTube, TikTok, Instagram, Facebook, and Threads. Added persistent scheduler (`web/api/scheduler.py`, `/api/schedule`, `/api/schedule/bulk`, publish/export packs) and Scheduler pages in both React Dashboard and GitHub Pages Studio.
+- **Gambar AI Studio (Free / No Membership)**: Added `clipping/image_studio.py` and `/api/images/*` endpoints supporting UMKM/creator templates, `@gambar1`/`@gambar2` reference photo attachments, free prompt enhancement, ratio/quality/count controls, and local gallery history.
+- **5GB Upload Cap & PWA Manifest**: Raised `/api/upload` limit from 2GB to 5GB (configurable via `OSC_MAX_UPLOAD_GB`) and added `manifest.webmanifest` to both Studio frontends.
+
 ## [v1.16.15]
 
 ### Changed

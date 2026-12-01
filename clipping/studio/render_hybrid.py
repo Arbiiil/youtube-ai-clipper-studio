@@ -54,6 +54,8 @@ broll = _load_studio_internal_module("broll.py", "clipping_studio_broll")
 crop_center_broll = broll.crop_center_broll
 face_detection = _load_studio_internal_module("face_detection.py", "clipping_studio_face_detection")
 get_face_detector = face_detection.get_face_detector
+motion_tracking = _load_studio_internal_module("motion_tracking.py", "clipping_studio_motion_tracking")
+ActionMotionTracker = motion_tracking.ActionMotionTracker
 
 def buat_video_hybrid(
     input_video,
@@ -115,19 +117,24 @@ def buat_video_hybrid(
 
     video_encoder = detect_video_encoder(cfg)
 
+    tracking_mode = str(getattr(cfg, "tracking_mode", "face") or "face").strip().lower()
+    if tracking_mode == "face" and getattr(cfg, "job_mode", "clipper") == "highlight_reel":
+        tracking_mode = "action"
+
     yolo_model = None
     detector = None
-    if cfg.face_detector == "yolo":
-        if not os.path.exists(cfg.file_yolo_model):
-            print(f"   📥 Mendownload YOLOv8 Face Model ({cfg.yolo_size})...")
-            import urllib.request
+    if tracking_mode != "action":
+        if cfg.face_detector == "yolo":
+            if not os.path.exists(cfg.file_yolo_model):
+                print(f"   📥 Mendownload YOLOv8 Face Model ({cfg.yolo_size})...")
+                import urllib.request
 
-            urllib.request.urlretrieve(cfg.url_yolo_model, cfg.file_yolo_model)
-        from ultralytics import YOLO
+                urllib.request.urlretrieve(cfg.url_yolo_model, cfg.file_yolo_model)
+            from ultralytics import YOLO
 
-        yolo_model = YOLO(cfg.file_yolo_model)
-    else:
-        detector = get_face_detector(cfg)
+            yolo_model = YOLO(cfg.file_yolo_model)
+        else:
+            detector = get_face_detector(cfg)
 
     cap = cv2.VideoCapture(input_video)
     orig_fps = cap.get(cv2.CAP_PROP_FPS)
@@ -160,15 +167,22 @@ def buat_video_hybrid(
                 }
             )
 
-    # FASE 1: DETEKSI WAJAH
+    # FASE 1: DETEKSI WAJAH / AKSI
     raw_data = []
     current_time = 0.0
     last_detect_percent = -1
+    action_tracker = (
+        ActionMotionTracker(width, height)
+        if tracking_mode in ("action", "auto")
+        else None
+    )
     
     skip_tracking = getattr(cfg, "static_crop", False) and rasio in ["1:1", "3:4", "4:5"]
 
     if skip_tracking:
         print(f"🧠 {label} - Static Crop aktif (tanpa face tracking)...", flush=True)
+    elif tracking_mode == "action":
+        print(f"⚽ {label} - Analisa gerak/bola (Action Tracking) dimulai...", flush=True)
     else:
         print(f"🧠 {label} - Analisa wajah dimulai...", flush=True)
 
@@ -180,8 +194,12 @@ def buat_video_hybrid(
 
 
         face_box = None
+        center_x = default_cx
+        center_y = default_cy
 
-        if cfg.face_detector == "yolo":
+        if tracking_mode == "action" and action_tracker is not None:
+            center_x, center_y, face_box = action_tracker.update(frame)
+        elif cfg.face_detector == "yolo" and yolo_model is not None:
             yolo_results = yolo_model(frame, verbose=False)
             if yolo_results and len(yolo_results[0].boxes) > 0:
                 boxes = yolo_results[0].boxes.xyxy.cpu().numpy()
@@ -191,7 +209,7 @@ def buat_video_hybrid(
                 center_x = x1 + (x2 - x1) / 2
                 center_y = y1 + (y2 - y1) / 2
                 face_box = (x1, y1, x2, y2)
-        else:
+        elif detector is not None:
             results = detector.detect(
                 mp.Image(
                     image_format=mp.ImageFormat.SRGB,
@@ -213,11 +231,16 @@ def buat_video_hybrid(
                     largest_face.origin_y + largest_face.height,
                 )
 
+        if tracking_mode == "auto" and face_box is None and action_tracker is not None:
+            center_x, center_y, face_box = action_tracker.update(frame)
+        elif tracking_mode == "auto" and action_tracker is not None:
+            action_tracker.update(frame)
+
         raw_data.append(
             {
                 "time": current_time,
-                "cx": center_x if face_box else default_cx,
-                "cy": center_y if face_box else default_cy,
+                "cx": center_x if (face_box or tracking_mode == "action") else default_cx,
+                "cy": center_y if (face_box or tracking_mode == "action") else default_cy,
                 "box": face_box,
             }
         )

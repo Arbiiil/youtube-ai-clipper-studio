@@ -765,6 +765,71 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Watermark image height as %% of frame height (1-100). Default: 15.",
     )
 
+    # --- Creative Modes, Hook Templates & Motion Tracking ---
+    mode_group = p.add_argument_group("Creative Modes & Hook Templates")
+    mode_group.add_argument(
+        "--job-mode",
+        choices=["clipper", "highlight_reel", "story_recap"],
+        default="clipper",
+        help="Generation mode: standard AI clipper, sports/action highlight_reel, or narrated story_recap.",
+    )
+    mode_group.add_argument(
+        "--tracking-mode",
+        choices=["face", "action", "auto"],
+        default="face",
+        help="Vertical crop tracking strategy: face (MediaPipe/YOLO), action (ball/motion centroid), or auto.",
+    )
+    mode_group.add_argument(
+        "--compile-reel",
+        action="store_true",
+        default=False,
+        help="In highlight_reel mode, also stitch rendered highlights into a single compiled highlight_reel_ready.mp4.",
+    )
+    mode_group.add_argument(
+        "--hook-template",
+        choices=["none", "quote", "typewriter", "breaking_news", "scoreboard"],
+        default="none",
+        help="Ready-to-use visual hook template overlay.",
+    )
+    mode_group.add_argument(
+        "--hook-template-text",
+        default="",
+        help="Headline text rendered on the selected hook template (defaults to clip title).",
+    )
+    mode_group.add_argument(
+        "--hook-template-subtitle",
+        default="",
+        help="Subtitle/author/ticker text for quote or breaking_news hook templates.",
+    )
+    mode_group.add_argument(
+        "--hook-audio-sfx",
+        choices=["none", "auto", "whoosh", "typewriter", "news_chime", "whistle"],
+        default="none",
+        help="Synthesized audio hook SFX mixed into the hook intro.",
+    )
+    mode_group.add_argument("--scoreboard-team-a", default="HOME", help="Left team label for scoreboard template.")
+    mode_group.add_argument("--scoreboard-team-b", default="AWAY", help="Right team label for scoreboard template.")
+    mode_group.add_argument("--scoreboard-score-a", default="0", help="Left team score for scoreboard template.")
+    mode_group.add_argument("--scoreboard-score-b", default="0", help="Right team score for scoreboard template.")
+    mode_group.add_argument("--scoreboard-clock", default="LIVE", help="Match clock/period label for scoreboard template.")
+    mode_group.add_argument(
+        "--recap-lang",
+        choices=["id", "en"],
+        default="id",
+        help="Narration language for story_recap mode.",
+    )
+    mode_group.add_argument(
+        "--recap-voice",
+        default=None,
+        help="Optional edge-tts voice override for story_recap mode.",
+    )
+    mode_group.add_argument(
+        "--recap-duration",
+        type=int,
+        default=60,
+        help="Target duration in seconds for story_recap mode (30-120).",
+    )
+
     return p
 
 
@@ -964,6 +1029,22 @@ def build_config(argv: list[str] | None = None) -> SimpleNamespace:
         watermark_padding=args.padding,
         watermark_font_size=args.watermark_font_size,
         watermark_scale=args.watermark_scale,
+        # Creative Modes, Hook Templates & Motion Tracking
+        job_mode=args.job_mode,
+        tracking_mode=args.tracking_mode,
+        compile_reel=args.compile_reel,
+        hook_template=args.hook_template,
+        hook_template_text=args.hook_template_text,
+        hook_template_subtitle=args.hook_template_subtitle,
+        hook_audio_sfx=args.hook_audio_sfx,
+        scoreboard_team_a=args.scoreboard_team_a,
+        scoreboard_team_b=args.scoreboard_team_b,
+        scoreboard_score_a=args.scoreboard_score_a,
+        scoreboard_score_b=args.scoreboard_score_b,
+        scoreboard_clock=args.scoreboard_clock,
+        recap_lang=args.recap_lang,
+        recap_voice=args.recap_voice,
+        recap_duration=args.recap_duration,
     )
 
     # Cache-only reruns need neither a live endpoint nor its former settings.

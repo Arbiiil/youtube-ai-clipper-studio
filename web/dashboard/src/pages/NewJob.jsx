@@ -117,6 +117,23 @@ function NewJob() {
   const [watermarkPosition, setWatermarkPosition] = useState('top-right')
   const [watermarkOpacity, setWatermarkOpacity] = useState(70)
 
+  // Creative Modes, Review Before Render, Hook Templates & Motion Tracking
+  const [jobMode, setJobMode] = useState('clipper') // 'clipper' | 'highlight_reel' | 'story_recap'
+  const [reviewBeforeRender, setReviewBeforeRender] = useState(false)
+  const [trackingMode, setTrackingMode] = useState('face') // 'face' | 'action' | 'auto'
+  const [compileReel, setCompileReel] = useState(true)
+  const [hookTemplate, setHookTemplate] = useState('none') // 'none' | 'quote' | 'typewriter' | 'breaking_news' | 'scoreboard'
+  const [hookTemplateText, setHookTemplateText] = useState('')
+  const [hookTemplateSubtitle, setHookTemplateSubtitle] = useState('')
+  const [hookAudioSfx, setHookAudioSfx] = useState('auto')
+  const [scoreboardTeamA, setScoreboardTeamA] = useState('HOME')
+  const [scoreboardTeamB, setScoreboardTeamB] = useState('AWAY')
+  const [scoreboardScoreA, setScoreboardScoreA] = useState('0')
+  const [scoreboardScoreB, setScoreboardScoreB] = useState('0')
+  const [scoreboardClock, setScoreboardClock] = useState('LIVE')
+  const [recapLang, setRecapLang] = useState('id')
+  const [recapDuration, setRecapDuration] = useState(60)
+
   useEffect(() => {
     let cancelled = false
     fetchSettings().then(data => {
@@ -294,6 +311,21 @@ function NewJob() {
         watermark_text: watermarkText.trim() || null,
         watermark_position: watermarkPosition,
         watermark_opacity: watermarkOpacity,
+        job_mode: jobMode,
+        tracking_mode: jobMode === 'highlight_reel' && trackingMode === 'face' ? 'action' : trackingMode,
+        compile_reel: jobMode === 'highlight_reel' ? compileReel : false,
+        review_before_render: jobMode !== 'story_recap' ? reviewBeforeRender : false,
+        hook_template: hookTemplate,
+        hook_template_text: hookTemplateText.trim(),
+        hook_template_subtitle: hookTemplateSubtitle.trim(),
+        hook_audio_sfx: hookTemplate === 'none' ? 'none' : hookAudioSfx,
+        scoreboard_team_a: scoreboardTeamA.trim() || 'HOME',
+        scoreboard_team_b: scoreboardTeamB.trim() || 'AWAY',
+        scoreboard_score_a: scoreboardScoreA.trim() || '0',
+        scoreboard_score_b: scoreboardScoreB.trim() || '0',
+        scoreboard_clock: scoreboardClock.trim() || 'LIVE',
+        recap_lang: recapLang,
+        recap_duration: Number(recapDuration) || 60,
         ...(mode === 'reuse' && reuseJobId.trim() ? { reuse_job_id: reuseJobId.trim() } : {}),
       }
 
@@ -336,6 +368,87 @@ function NewJob() {
       )}
 
       <form onSubmit={handleSubmit}>
+        {/* Creative Mode Selector (Mager-style tabs) */}
+        <div className="card" style={{ marginBottom: '16px' }}>
+          <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '10px' }}>🎯 Pilih Jenis Hasil</div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+            {[
+              { id: 'clipper', icon: '✂️', label: 'Clipper', desc: 'Potong momen viral otomatis + skor viral' },
+              { id: 'highlight_reel', icon: '⚽', label: 'Highlight Reel', desc: 'Olahraga/aksi — framing ikuti bola & papan skor' },
+              { id: 'story_recap', icon: '📖', label: 'Story Recap', desc: 'Ringkas video panjang jadi 1 cerita + narator AI' },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`btn btn-sm ${jobMode === tab.id ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  setJobMode(tab.id)
+                  if (tab.id === 'highlight_reel') {
+                    setTrackingMode('action')
+                    if (hookTemplate === 'none') setHookTemplate('scoreboard')
+                  }
+                }}
+              >
+                {tab.icon} {tab.label}
+              </button>
+            ))}
+          </div>
+          {jobMode === 'clipper' && (
+            <ToggleRow
+              label="Cek Dulu Sebelum Dirender (Review Mode)"
+              desc="AI pilih kandidat klip & skor viral dulu — kamu pilih mana yang disimpan sebelum dirender"
+              checked={reviewBeforeRender}
+              onChange={setReviewBeforeRender}
+            />
+          )}
+          {jobMode === 'highlight_reel' && (
+            <div style={{ display: 'grid', gap: '8px' }}>
+              <ToggleRow
+                label="Cek Dulu Sebelum Dirender (Review Mode)"
+                desc="Tinjau daftar gol/aksi terbaik dulu sebelum dirender"
+                checked={reviewBeforeRender}
+                onChange={setReviewBeforeRender}
+              />
+              <ToggleRow
+                label="Gabung Jadi 1 Highlight Reel (Kompilasi)"
+                desc="Otomatis menyatukan semua highlight terpilih menjadi highlight_reel_ready.mp4"
+                checked={compileReel}
+                onChange={setCompileReel}
+              />
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Mode Pelacakan Kamera Vertikal</label>
+                <select className="form-select" value={trackingMode} onChange={(e) => setTrackingMode(e.target.value)}>
+                  <option value="action">Action / Ball Tracking (Ikuti Gerak Permainan)</option>
+                  <option value="auto">Auto (Wajah + Fallback Gerak)</option>
+                  <option value="face">Face Tracking (Wajah Saja)</option>
+                </select>
+              </div>
+            </div>
+          )}
+          {jobMode === 'story_recap' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Bahasa Narator AI</label>
+                <select className="form-select" value={recapLang} onChange={(e) => setRecapLang(e.target.value)}>
+                  <option value="id">Bahasa Indonesia (ArdiNeural)</option>
+                  <option value="en">English (GuyNeural)</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Target Durasi Cerita (detik)</label>
+                <input
+                  className="form-input"
+                  type="number"
+                  min="25"
+                  max="120"
+                  value={recapDuration}
+                  onChange={(e) => setRecapDuration(Number(e.target.value) || 60)}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Source Selection */}
         <div className="card" style={{ marginBottom: '16px' }}>
           <h3 className="card-title" style={{ marginBottom: '16px' }}>📥 Sumber Video</h3>
@@ -712,6 +825,59 @@ function NewJob() {
               </div>
             )}
           </div>
+        </div>
+
+        {/* Hook Templates Siap Pakai */}
+        <div className="config-section" style={{ marginBottom: '16px' }}>
+          <h4>🎣 Template Hook Siap Pakai & Audio Hook</h4>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginBottom: '10px' }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Template Visual</label>
+              <select className="form-select" value={hookTemplate} onChange={(e) => setHookTemplate(e.target.value)}>
+                <option value="none">Tanpa Template (Standar)</option>
+                <option value="quote">💬 Quote Card</option>
+                <option value="typewriter">⌨️ Typewriter (Ketik Animasi)</option>
+                <option value="breaking_news">🚨 Breaking News + Ticker</option>
+                <option value="scoreboard">⚽ Papan Skor (Scoreboard)</option>
+              </select>
+            </div>
+            {hookTemplate !== 'none' && (
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Audio Hook SFX</label>
+                <select className="form-select" value={hookAudioSfx} onChange={(e) => setHookAudioSfx(e.target.value)}>
+                  <option value="auto">Otomatis sesuai template</option>
+                  <option value="whoosh">Whoosh</option>
+                  <option value="typewriter">Ketik Typewriter</option>
+                  <option value="news_chime">Breaking News Chime</option>
+                  <option value="whistle">Peluit Olahraga</option>
+                  <option value="none">Tanpa Audio SFX</option>
+                </select>
+              </div>
+            )}
+          </div>
+          {hookTemplate !== 'none' && (
+            <div style={{ display: 'grid', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Teks Hook (kosongkan = otomatis dari judul klip)</label>
+                  <input className="form-input" type="text" maxLength={160} placeholder="Contoh: Rahasia yang jarang dibahas..." value={hookTemplateText} onChange={(e) => setHookTemplateText(e.target.value)} />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Subteks / Penulis / Ticker</label>
+                  <input className="form-input" type="text" maxLength={160} placeholder="Contoh: @ChannelKamu atau breaking ticker" value={hookTemplateSubtitle} onChange={(e) => setHookTemplateSubtitle(e.target.value)} />
+                </div>
+              </div>
+              {hookTemplate === 'scoreboard' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 70px 1fr 70px 100px', gap: '8px' }}>
+                  <input className="form-input" placeholder="Tim A" value={scoreboardTeamA} onChange={(e) => setScoreboardTeamA(e.target.value)} />
+                  <input className="form-input" placeholder="0" value={scoreboardScoreA} onChange={(e) => setScoreboardScoreA(e.target.value)} />
+                  <input className="form-input" placeholder="Tim B" value={scoreboardTeamB} onChange={(e) => setScoreboardTeamB(e.target.value)} />
+                  <input className="form-input" placeholder="0" value={scoreboardScoreB} onChange={(e) => setScoreboardScoreB(e.target.value)} />
+                  <input className="form-input" placeholder="88'" value={scoreboardClock} onChange={(e) => setScoreboardClock(e.target.value)} />
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Error */}

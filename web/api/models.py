@@ -20,10 +20,40 @@ class JobStatus(str, enum.Enum):
     DOWNLOADING = "downloading"
     TRANSCRIBING = "transcribing"
     ANALYZING = "analyzing"
+    AWAITING_REVIEW = "awaiting_review"
     RENDERING = "rendering"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class JobMode(str, enum.Enum):
+    CLIPPER = "clipper"
+    HIGHLIGHT_REEL = "highlight_reel"
+    STORY_RECAP = "story_recap"
+
+
+class TrackingMode(str, enum.Enum):
+    FACE = "face"
+    ACTION = "action"
+    AUTO = "auto"
+
+
+class HookTemplate(str, enum.Enum):
+    NONE = "none"
+    QUOTE = "quote"
+    TYPEWRITER = "typewriter"
+    BREAKING_NEWS = "breaking_news"
+    SCOREBOARD = "scoreboard"
+
+
+class HookAudioSfx(str, enum.Enum):
+    NONE = "none"
+    AUTO = "auto"
+    WHOOSH = "whoosh"
+    TYPEWRITER = "typewriter"
+    NEWS_CHIME = "news_chime"
+    WHISTLE = "whistle"
 
 
 class SourcePlatform(str, enum.Enum):
@@ -154,6 +184,24 @@ class JobCreateRequest(BaseModel):
     )
     watermark_opacity: int = Field(70, ge=1, le=100)
 
+    # Creative Modes, Review Before Render, Hook Templates & Motion Tracking
+    job_mode: JobMode = JobMode.CLIPPER
+    tracking_mode: TrackingMode = TrackingMode.FACE
+    compile_reel: bool = False
+    review_before_render: bool = False
+    hook_template: HookTemplate = HookTemplate.NONE
+    hook_template_text: str = Field("", max_length=160)
+    hook_template_subtitle: str = Field("", max_length=160)
+    hook_audio_sfx: HookAudioSfx = HookAudioSfx.NONE
+    scoreboard_team_a: str = Field("HOME", max_length=24)
+    scoreboard_team_b: str = Field("AWAY", max_length=24)
+    scoreboard_score_a: str = Field("0", max_length=8)
+    scoreboard_score_b: str = Field("0", max_length=8)
+    scoreboard_clock: str = Field("LIVE", max_length=20)
+    recap_lang: str = Field("id", pattern=r"^(id|en)$")
+    recap_voice: Optional[str] = None
+    recap_duration: int = Field(60, ge=25, le=120)
+
     @field_validator("upload_filename")
     @classmethod
     def validate_upload_filename(cls, value: Optional[str]) -> Optional[str]:
@@ -203,6 +251,43 @@ class ClipDetail(BaseModel):
 # Job Response
 # ---------------------------------------------------------------------------
 
+class CandidateClipReviewItem(BaseModel):
+    """Editable candidate clip approved during Pre-Render Review."""
+    rank: int = Field(..., ge=1)
+    approved: bool = True
+    title_indonesia: Optional[str] = None
+    title_inggris: Optional[str] = None
+    start_time: Optional[float] = Field(None, ge=0.0)
+    end_time: Optional[float] = Field(None, gt=0.0)
+    hook_template: Optional[HookTemplate] = None
+    hook_template_text: Optional[str] = Field(None, max_length=160)
+    hook_template_subtitle: Optional[str] = Field(None, max_length=160)
+    hook_audio_sfx: Optional[HookAudioSfx] = None
+    scoreboard_team_a: Optional[str] = Field(None, max_length=24)
+    scoreboard_team_b: Optional[str] = Field(None, max_length=24)
+    scoreboard_score_a: Optional[str] = Field(None, max_length=8)
+    scoreboard_score_b: Optional[str] = Field(None, max_length=8)
+    scoreboard_clock: Optional[str] = Field(None, max_length=20)
+
+
+class JobReviewSubmitRequest(BaseModel):
+    """Payload to approve/edit candidate clips and start rendering."""
+    clips: list[CandidateClipReviewItem] = Field(..., min_length=1)
+
+
+class ClipHookUpdateRequest(BaseModel):
+    """Payload for Quick Hook Editor without a timeline."""
+    template: HookTemplate = HookTemplate.QUOTE
+    text: str = Field("", max_length=160)
+    subtitle: str = Field("", max_length=160)
+    audio_sfx: HookAudioSfx = HookAudioSfx.AUTO
+    team_a: str = Field("HOME", max_length=24)
+    team_b: str = Field("AWAY", max_length=24)
+    score_a: str = Field("0", max_length=8)
+    score_b: str = Field("0", max_length=8)
+    clock: str = Field("LIVE", max_length=20)
+
+
 class JobResponse(BaseModel):
     """Full job detail for API responses."""
     id: str
@@ -215,6 +300,7 @@ class JobResponse(BaseModel):
     config: dict = Field(default_factory=dict)
     progress: Optional[JobProgressEvent] = None
     clips: list[ClipDetail] = Field(default_factory=list)
+    candidate_clips: list[dict] = Field(default_factory=list)
     ai_meta: Optional[dict] = None
     error: Optional[str] = None
     cancel_requested: bool = False

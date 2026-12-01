@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="i18n.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="schedule.title">5-Platform Scheduler — OSC Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="studio.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <script>if (localStorage.getItem('theme') === 'dark') document.documentElement.classList.add('dark');</script>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 font-sans">
+  <div id="mobile-overlay" class="mobile-overlay hidden" onclick="closeSidebar()"></div>
+  <div class="studio-layout">
+    <aside id="sidebar" class="studio-sidebar">
+      <div class="sidebar-brand">
+        <h2 class="font-bold text-lg">🎬 OSC Studio</h2>
+        <p class="text-xs text-slate-400" data-i18n="nav.tagline">AI Auto-Clipper · Remote GPU</p>
+      </div>
+      <nav class="sidebar-nav">
+        <a href="index.html" class="sidebar-link"><i data-lucide="layout-dashboard" class="nav-icon"></i><span data-i18n="nav.dashboard">Dashboard</span></a>
+        <a href="new-job.html" class="sidebar-link"><i data-lucide="plus-circle" class="nav-icon"></i><span data-i18n="nav.newJob">New Job</span></a>
+        <a href="schedule.html" class="sidebar-link active"><i data-lucide="calendar-clock" class="nav-icon"></i><span data-i18n="nav.schedule">Scheduler</span></a>
+        <a href="image-studio.html" class="sidebar-link"><i data-lucide="image" class="nav-icon"></i><span data-i18n="nav.images">AI Image</span></a>
+        <a href="settings.html" class="sidebar-link"><i data-lucide="settings" class="nav-icon"></i><span data-i18n="nav.settings">Settings</span></a>
+      </nav>
+      <div class="connect-panel">
+        <div class="language-picker">
+          <label for="studio-language" data-i18n="language">Language</label>
+          <select id="studio-language" data-language-select onchange="StudioI18n.setLanguage(this.value)">
+            <option value="en" lang="en">EN · English</option>
+            <option value="id" lang="id">ID · Bahasa Indonesia</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2 mb-2">
+          <span id="connect-dot" class="connect-dot offline"></span>
+          <span id="connect-label" class="text-xs text-slate-500 truncate flex-1" data-i18n="connection.offline">Not connected</span>
+        </div>
+        <button id="connect-btn" onclick="showConnectModal()" class="w-full text-xs font-medium px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700" data-i18n="common.connect">Connect</button>
+      </div>
+    </aside>
+    <main class="studio-main">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+        <h1 class="text-2xl sm:text-3xl font-bold mb-1" data-i18n="schedule.heading">5-Platform Posting Scheduler</h1>
+        <p class="text-sm text-slate-500 dark:text-slate-400 mb-6" data-i18n="schedule.subtitle">Schedule once, publish to YouTube, TikTok, Instagram, Facebook & Threads with per-platform captions.</p>
+
+        <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 mb-6">
+          <h2 class="text-sm font-bold mb-3" data-i18n="schedule.bulkHeading">Daily Auto-Schedule (Bulk)</h2>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+            <select id="sched-job-id" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-sm"></select>
+            <input id="sched-start-at" type="datetime-local" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-sm">
+            <input id="sched-interval" type="number" min="1" max="168" value="24" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-sm" placeholder="Interval (hours)">
+          </div>
+          <div id="sched-platforms" class="flex flex-wrap gap-2 mb-4 text-xs">
+            <label class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700"><input type="checkbox" value="youtube" checked> YouTube</label>
+            <label class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700"><input type="checkbox" value="tiktok" checked> TikTok</label>
+            <label class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700"><input type="checkbox" value="instagram" checked> Instagram</label>
+            <label class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700"><input type="checkbox" value="facebook" checked> Facebook</label>
+            <label class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700"><input type="checkbox" value="threads" checked> Threads</label>
+          </div>
+          <button id="sched-bulk-btn" onclick="runBulkSchedule()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium">📅 Schedule All Clips</button>
+          <p id="sched-msg" class="text-xs mt-3 text-emerald-500 hidden"></p>
+        </div>
+
+        <h2 class="text-base font-bold mb-3" data-i18n="schedule.queueHeading">Scheduled Queue</h2>
+        <div id="sched-list" class="space-y-3"></div>
+      </div>
+    </main>
+  </div>
+  <script src="api.js"></script>
+  <script>
+    async function loadSchedulePage() {
+      if (!StudioAPI.isConfigured()) return;
+      try {
+        const [jobsData, schedData] = await Promise.all([StudioAPI.fetchJobs(), StudioAPI.fetchSchedules()]);
+        const sel = document.getElementById('sched-job-id');
+        const readyJobs = (jobsData.jobs || []).filter(j => (j.clips || []).length > 0);
+        sel.innerHTML = readyJobs.map(j => `<option value="${escapeHtml(j.id)}">#${escapeHtml(j.id)} (${j.clips.length} clips)</option>`).join('') || '<option value="">No jobs with clips</option>';
+        const list = document.getElementById('sched-list');
+        const posts = schedData.posts || [];
+        if (!posts.length) {
+          list.innerHTML = '<div class="p-6 text-center text-sm text-slate-500 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">No scheduled posts yet.</div>';
+          return;
+        }
+        list.innerHTML = posts.map(p => `
+          <div class="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <div class="font-semibold text-sm">${escapeHtml(p.title || ('Clip #' + p.clip_rank))}</div>
+              <div class="text-xs text-slate-500">${escapeHtml(formatDate(p.scheduled_at))} · ${(p.platforms || []).map(x => escapeHtml(x.toUpperCase())).join(', ')}</div>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="publishPost('${escapeHtml(p.id)}')" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs">🚀 Publish / Export</button>
+              <button onclick="deletePost('${escapeHtml(p.id)}')" class="px-3 py-1.5 rounded-lg border border-red-500/40 text-red-500 text-xs">🗑️</button>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    async function runBulkSchedule() {
+      const jobId = document.getElementById('sched-job-id').value;
+      const startVal = document.getElementById('sched-start-at').value;
+      const interval = parseInt(document.getElementById('sched-interval').value, 10) || 24;
+      const platforms = [...document.querySelectorAll('#sched-platforms input:checked')].map(el => el.value);
+      if (!jobId || !platforms.length) return;
+      const startIso = startVal ? new Date(startVal).toISOString() : new Date(Date.now() + 3600000).toISOString();
+      const res = await StudioAPI.createBulkSchedule({ job_id: jobId, platforms, start_at: startIso, interval_hours: interval });
+      const msg = document.getElementById('sched-msg');
+      msg.textContent = `Scheduled ${res.total} clips across ${platforms.length} platforms!`;
+      msg.classList.remove('hidden');
+      loadSchedulePage();
+    }
+    async function publishPost(id) { await StudioAPI.publishSchedule(id, false); loadSchedulePage(); }
+    async function deletePost(id) { await StudioAPI.deleteSchedule(id); loadSchedulePage(); }
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('sched-start-at').value = new Date(Date.now() + 3600000).toISOString().slice(0, 16);
+      lucide.createIcons();
+      loadSchedulePage();
+    });
+    window.addEventListener('studio:connected', loadSchedulePage);
+  </script>
+</body>
+</html>

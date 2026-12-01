@@ -86,6 +86,65 @@ def _build_tiktok_caption(caption, hashtags):
     return caption or hashtags
 
 
+def build_platform_captions(item: dict) -> dict[str, dict]:
+    """
+    Build ready-to-post per-platform captions for all 5 social platforms:
+    YouTube, TikTok, Instagram, Facebook, and Threads.
+    """
+    title_en = _normalize_spaces(item.get("youtube_title_final") or item.get("title_inggris") or item.get("title_indonesia") or "")
+    title_id = _normalize_spaces(item.get("title_indonesia") or title_en)
+    hashtags = _normalize_spaces(item.get("hastag") or "")
+    hook = _normalize_spaces(item.get("description_hook") or "")
+    context = _normalize_spaces(item.get("description_context") or "")
+    yt_desc = item.get("youtube_description_final") or _build_youtube_description(
+        hook, context, hashtags, source_url=item.get("source_url")
+    )
+    tiktok_en = item.get("tiktok_caption_final") or _build_tiktok_caption(item.get("tiktok_caption") or hook or title_en, hashtags)
+    tiktok_id = item.get("tiktok_caption_id_final") or _build_tiktok_caption(item.get("tiktok_caption_id") or title_id, hashtags)
+
+    # Instagram Reels: punchy hook + context + CTA + hashtags
+    ig_body = "\n\n".join(p for p in [hook or title_id, context, "Save & share if this hit home!"] if p)
+    ig_caption = f"{ig_body}\n\n{hashtags}".strip() if hashtags else ig_body
+
+    # Facebook Reels: conversational opener + title + context + hashtags
+    fb_body = "\n\n".join(p for p in [title_id or title_en, hook, context] if p)
+    fb_caption = f"{fb_body}\n\n{hashtags}".strip() if hashtags else fb_body
+
+    # Threads: concise <= 500 char conversation starter
+    threads_core = _normalize_spaces(f"{title_id or title_en}. {hook or context}".strip(" ."))
+    if hashtags:
+        threads_text = f"{threads_core}\n\n{hashtags}"
+    else:
+        threads_text = threads_core
+    if len(threads_text) > 495:
+        threads_text = threads_text[:492].rsplit(" ", 1)[0] + "..."
+
+    return {
+        "youtube": {
+            "title": title_en or title_id,
+            "caption": yt_desc,
+            "tags": item.get("youtube_tags_final") or item.get("keyword_tags") or [],
+        },
+        "tiktok": {
+            "title": item.get("tiktok_title_id_final") or title_id,
+            "caption": tiktok_id or tiktok_en,
+            "caption_en": tiktok_en,
+        },
+        "instagram": {
+            "title": title_id or title_en,
+            "caption": ig_caption,
+        },
+        "facebook": {
+            "title": title_id or title_en,
+            "caption": fb_caption,
+        },
+        "threads": {
+            "title": title_id or title_en,
+            "caption": threads_text,
+        },
+    }
+
+
 def _looks_indonesian(text):
     text = f" {_normalize_spaces(text).lower()} "
     indikator = [
@@ -180,6 +239,9 @@ def normalize_and_validate(hasil_json: list[dict], *, report: list[dict] | None 
             item.get("tiktok_caption_id", ""),
             item.get("hastag", ""),
         )
+
+        # 5-platform ready-to-post captions (YouTube, TikTok, Instagram, Facebook, Threads)
+        item["platform_captions"] = build_platform_captions(item)
 
         # --- Warnings ---
         warning = []

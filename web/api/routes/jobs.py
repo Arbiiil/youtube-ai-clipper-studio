@@ -13,9 +13,11 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
 from ..models import (
+    ClipHookUpdateRequest,
     JobCreateRequest,
     JobListResponse,
     JobResponse,
+    JobReviewSubmitRequest,
     JobStatus,
     ClipDetail,
 )
@@ -56,6 +58,7 @@ def _job_to_response(job: dict) -> JobResponse:
         config=job.get("config", {}),
         progress=progress,
         clips=clip_list,
+        candidate_clips=job.get("candidate_clips", []),
         ai_meta=job.get("ai_meta"),
         error=job.get("error"),
         cancel_requested=job.get("cancel_requested", False),
@@ -154,6 +157,101 @@ async def get_job(job_id: str) -> JobResponse:
     return _job_to_response(job)
 
 
+@router.get("/{job_id}/candidates")
+async def get_job_candidates(job_id: str) -> dict:
+    """Return candidate clips waiting for Pre-Render Review."""
+    job = store.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return {
+        "job_id": job_id,
+        "status": job.get("status"),
+        "candidates": job.get("candidate_clips", []),
+        "total": len(job.get("candidate_clips", [])),
+    }
+
+
+@router.post("/{job_id}/review")
+async def submit_job_review(job_id: str, req: JobReviewSubmitRequest) -> JobResponse:
+    """Approve/discard/edit candidate clips and trigger rendering of approved clips only."""
+    job = store.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("status") != JobStatus.AWAITING_REVIEW.value:
+        raise HTTPException(status_code=409, detail="Job tidak sedang menunggu review.")
+    if worker.is_job_active(job_id):
+        raise HTTPException(status_code=409, detail="Worker masih aktif untuk job ini.")
+
+    existing_candidates = job.get("candidate_clips", [])
+    by_rank = {int(c.get("rank", idx + 1)): dict(c) for idx, c in enumerate(existing_candidates)}
+
+    approved_clips: list[dict] = []
+    updated_candidates: list[dict] = []
+
+    for decision in req.clips:
+        base = by_rank.get(decision.rank)
+        if base is None:
+            continue
+        base["approved"] = decision.approved
+        if decision.title_indonesia is not None:
+            base["title_indonesia"] = decision.title_indonesia
+        if decision.title_inggris is not None:
+            base["title_inggris"] = decision.title_inggris
+            base["youtube_title_final"] = decision.title_inggris
+        if decision.start_time is not None:
+            base["start_time"] = decision.start_time
+        if decision.end_time is not None:
+            base["end_time"] = decision.end_time
+        if decision.hook_template is not None or decision.hook_template_text is not None:
+            tpl = dict(base.get("hook_template_config") or {})
+            if decision.hook_template is not None:
+                tpl["template"] = decision.hook_template.value
+            if decision.hook_template_text is not None:
+                tpl["text"] = decision.hook_template_text
+            if decision.hook_template_subtitle is not None:
+                tpl["subtitle"] = decision.hook_template_subtitle
+            if decision.hook_audio_sfx is not None:
+                tpl["audio_sfx"] = decision.hook_audio_sfx.value
+            if decision.scoreboard_team_a is not None:
+                tpl["team_a"] = decision.scoreboard_team_a
+            if decision.scoreboard_team_b is not None:
+                tpl["team_b"] = decision.scoreboard_team_b
+            if decision.scoreboard_score_a is not None:
+                tpl["score_a"] = decision.scoreboard_score_a
+            if decision.scoreboard_score_b is not None:
+                tpl["score_b"] = decision.scoreboard_score_b
+            if decision.scoreboard_clock is not None:
+                tpl["clock"] = decision.scoreboard_clock
+            base["hook_template_config"] = tpl
+        updated_candidates.append(base)
+        if decision.approved:
+            approved_clips.append(base)
+
+    if not approved_clips:
+        raise HTTPException(status_code=400, detail="Pilih minimal satu klip untuk dirender.")
+
+    store.update_job(job_id, candidate_clips=updated_candidates, status=JobStatus.QUEUED.value)
+    await worker.submit_review_render(job_id, job.get("config", {}), approved_clips)
+    return _job_to_response(store.get_job(job_id))
+
+
+@router.post("/{job_id}/clips/{rank}/hook")
+async def update_clip_hook(job_id: str, rank: int, req: ClipHookUpdateRequest) -> JobResponse:
+    """Quick Hook Editor: apply or edit a hook template on a single clip and re-render it."""
+    job = store.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if worker.is_job_active(job_id):
+        raise HTTPException(status_code=409, detail="Tunggu hingga proses render saat ini selesai.")
+    if not any(int((c.model_dump() if hasattr(c, "model_dump") else c).get("rank", -1)) == rank for c in job.get("clips", [])):
+        raise HTTPException(status_code=404, detail=f"Klip Rank {rank} tidak ditemukan pada job ini.")
+
+    hook_payload = req.model_dump(mode="json")
+    store.update_job(job_id, status=JobStatus.QUEUED.value)
+    await worker.submit_clip_hook_rerender(job_id, job.get("config", {}), rank, hook_payload)
+    return _job_to_response(store.get_job(job_id))
+
+
 @router.delete("/{job_id}")
 async def delete_job(job_id: str) -> dict:
     """Cancel/delete a job."""
@@ -220,6 +318,12 @@ async def job_status_sse(job_id: str):
                 "error": current_job.get("error"),
                 "cancel_requested": current_job.get("cancel_requested", False),
             }
+
+            if status == JobStatus.AWAITING_REVIEW.value:
+                event["type"] = "awaiting_review"
+                event["candidate_clips"] = current_job.get("candidate_clips", [])
+                yield f"data: {json.dumps(event, default=str)}\n\n"
+                break
 
             # One terminal event includes final results. A terminal progress
             # event first can cause clients to close the stream before clips.

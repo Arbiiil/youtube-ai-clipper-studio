@@ -21,8 +21,8 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 UPLOAD_DIR = os.path.join(PROJECT_ROOT, "uploads")
 OUTPUTS_DIR = os.path.join(PROJECT_ROOT, "outputs")
 
-# Max upload size: 2GB
-MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
+# Max upload size: 5GB (overrideable via OSC_MAX_UPLOAD_GB)
+MAX_UPLOAD_SIZE = int(os.environ.get("OSC_MAX_UPLOAD_GB", "5")) * 1024 * 1024 * 1024
 
 
 def _output_path(job_id: str, filename: str | None = None) -> Path:

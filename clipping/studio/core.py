@@ -91,6 +91,13 @@ run_ffmpeg_with_progress = _ffmpeg_utils.run_ffmpeg_with_progress
 v2_helpers = _load_studio_internal_module("v2_helpers.py", "clipping_studio_v2_helpers")
 edge_glow_mod = _load_studio_internal_module("edge_glow.py", "clipping_studio_edge_glow")
 generate_edge_glow_video = edge_glow_mod.generate_edge_glow_video
+hook_templates_mod = _load_studio_internal_module("hook_templates.py", "clipping_studio_hook_templates")
+normalize_hook_template_config = hook_templates_mod.normalize_hook_template_config
+apply_hook_template_to_video = hook_templates_mod.apply_hook_template_to_video
+synthesize_hook_audio_sfx = hook_templates_mod.synthesize_hook_audio_sfx
+motion_tracking_mod = _load_studio_internal_module("motion_tracking.py", "clipping_studio_motion_tracking")
+ActionMotionTracker = motion_tracking_mod.ActionMotionTracker
+detect_high_action_windows = motion_tracking_mod.detect_high_action_windows
 
 
 def _trace_render_failure(error, stage, rank, fallback=False):
@@ -189,6 +196,8 @@ def proses_klip(
         "tiktok_caption_final": clip.get(
             "tiktok_caption_final", clip.get("hastag", "")
         ),
+        "platform_captions": clip.get("platform_captions", {}),
+        "viral_score": clip.get("viral_score"),
         "title_indonesia": clip.get("title_indonesia", ""),
         "title_inggris": clip.get("title_inggris", ""),
         "hastag": clip.get("hastag", ""),
@@ -226,6 +235,30 @@ def proses_klip(
     m_ts_dev = f"m_{rank}_dev.ts"
     
     aktif_hook = cfg.use_hook_glitch
+
+    # Resolve ready-to-use Hook Template configuration (clip-level overrides cfg-level)
+    raw_tpl = clip.get("hook_template_config")
+    if not raw_tpl:
+        raw_tpl = {
+            "template": getattr(cfg, "hook_template", "none"),
+            "text": getattr(cfg, "hook_template_text", "") or (clip.get("hook", {}).get("text") if isinstance(clip.get("hook"), dict) else "") or judul or judul_en or "",
+            "subtitle": getattr(cfg, "hook_template_subtitle", ""),
+            "team_a": getattr(cfg, "scoreboard_team_a", "HOME"),
+            "team_b": getattr(cfg, "scoreboard_team_b", "AWAY"),
+            "score_a": getattr(cfg, "scoreboard_score_a", "0"),
+            "score_b": getattr(cfg, "scoreboard_score_b", "0"),
+            "clock": getattr(cfg, "scoreboard_clock", "LIVE"),
+            "audio_sfx": getattr(cfg, "hook_audio_sfx", "none"),
+            "duration": max(1.0, h_end - h_start),
+        }
+    hook_tpl_cfg = normalize_hook_template_config(
+        raw_tpl,
+        fallback_text=judul or judul_en or f"Highlight {rank}",
+    )
+    manifest_item["hook_template_config"] = hook_tpl_cfg
+    if hook_tpl_cfg["template"] != "none" and not aktif_hook and not getattr(cfg, "hook_v2", False):
+        # Enable hook stage automatically when user selects an explicit hook template
+        aktif_hook = True
 
 
     # Determine if we should use split-screen mode
@@ -410,6 +443,32 @@ def proses_klip(
                     label=f"Rank {rank} Hook",
                 )
             
+            if hook_tpl_cfg["template"] != "none":
+                h_tpl_silent = f"h_tpl_silent_{rank}.mp4"
+                print(f"   🎨 [Hook Template] Applying '{hook_tpl_cfg['template']}' overlay...")
+                apply_hook_template_to_video(
+                    h_silent,
+                    h_tpl_silent,
+                    hook_tpl_cfg,
+                    video_encoder=video_encoder,
+                    font_dir=cfg.font_dir,
+                )
+                if os.path.exists(h_tpl_silent):
+                    os.replace(h_tpl_silent, h_silent)
+
+            hook_sfx_wav = None
+            if hook_tpl_cfg["audio_sfx"] != "none":
+                candidate_sfx = f"h_sfx_{rank}.wav"
+                try:
+                    hook_sfx_wav = synthesize_hook_audio_sfx(
+                        hook_tpl_cfg["audio_sfx"],
+                        candidate_sfx,
+                        duration=max(0.6, h_end - h_start),
+                    )
+                except Exception as exc_sfx:
+                    print(f"   ⚠️ [Hook Audio SFX] Gagal sintesis SFX ({hook_tpl_cfg['audio_sfx']}): {exc_sfx}")
+                    hook_sfx_wav = None
+
             aktif_advanced_hook = cfg.use_advanced_text_on_hook
             if not cfg.no_subs and not custom_hook:
                 buat_file_ass(
@@ -452,11 +511,19 @@ def proses_klip(
                 str(h_end),
                 "-i",
                 file_hook_src,
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
             ]
+            if hook_sfx_wav and os.path.exists(hook_sfx_wav):
+                cmd_h_base += [
+                    "-i", hook_sfx_wav,
+                    "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=1[hook_a]",
+                    "-map", "0:v:0",
+                    "-map", "[hook_a]",
+                ]
+            else:
+                cmd_h_base += [
+                    "-map", "0:v:0",
+                    "-map", "1:a:0",
+                ]
             if vf_hook:
                 cmd_h_base += ["-vf", vf_hook]
             cmd_h_base += std_p
@@ -465,6 +532,8 @@ def proses_klip(
             rc_h, err_h = run_ffmpeg_with_progress(
                 cmd_h, h_end - h_start, label=f"Rank {rank} Hook FFmpeg"
             )
+            if hook_sfx_wav and os.path.exists(hook_sfx_wav):
+                os.remove(hook_sfx_wav)
             if rc_h != 0:
                 raise RuntimeError("FFmpeg hook gagal:\n" + "\n".join(err_h))
 

@@ -91,6 +91,33 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
             whisper_model_instance=whisper_model_instance,
         )
 
+    # Step 3 — Mode-aware AI analysis (Story Recap / Highlight Reel / Standard Clipper)
+    job_mode = str(getattr(cfg, "job_mode", "clipper") or "clipper").lower()
+    if job_mode == "story_recap":
+        from . import story_recap as story_recap_mod
+
+        import cv2
+        cap_sr = cv2.VideoCapture(cfg.file_video_asli)
+        sr_fps = cap_sr.get(cv2.CAP_PROP_FPS) or 30.0
+        sr_frames = cap_sr.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+        sr_h = int(cap_sr.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
+        cap_sr.release()
+        sr_dur = (sr_frames / sr_fps) if sr_fps > 0 and sr_frames > 0 else 0.0
+
+        plan = story_recap_mod.generate_story_recap_plan(transkrip_lengkap, cfg, video_duration=sr_dur)
+        recap_plan_path = os.path.join(cfg.outputs_dir, "story_recap_plan.json")
+        with open(recap_plan_path, "w", encoding="utf-8") as f:
+            json.dump(plan, f, indent=2, ensure_ascii=False)
+
+        _, target_h_sr = studio._get_render_dims(cfg, cfg.pilihan_rasio, source_h=sr_h)
+        video_encoder = studio.detect_video_encoder(cfg, target_h=target_h_sr)
+        recap_item = story_recap_mod.render_story_recap(plan, cfg, video_encoder)
+        render_manifest = [recap_item]
+        manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(render_manifest, f, ensure_ascii=False, indent=2)
+        return render_manifest
+
     # Step 3 — Gemini AI analysis
     gemini_output_path = os.path.join(cfg.outputs_dir, "gemini_response.json")
     
@@ -99,6 +126,14 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
         with open(gemini_output_path, "r", encoding="utf-8") as f:
             hasil_json = json.load(f)
         save_run_metadata(cfg, cached=True)
+    elif job_mode == "highlight_reel" and len((transkrip_lengkap or "").strip()) < 40:
+        from . import highlight_reel as hr_mod
+        print("\n⚽ [Highlight Reel] Transkrip minim — menggunakan deteksi puncak aksi visual (Action Tracking)...")
+        hasil_json = hr_mod.build_action_fallback_clips(
+            cfg.file_video_asli, num_clips=cfg.jumlah_clip, cfg=cfg
+        )
+        with open(gemini_output_path, "w", encoding="utf-8") as f:
+            json.dump(hasil_json, f, indent=4, ensure_ascii=False)
     else:
         try:
             hasil_json = engine.analyze_with_ai(transkrip_lengkap, cfg)
@@ -264,6 +299,12 @@ def run_pipeline(cfg, whisper_model_instance=None) -> list[dict]:
         )
         if hasil_render:
             render_manifest.append(hasil_render)
+
+    if job_mode == "highlight_reel" and getattr(cfg, "compile_reel", False):
+        from . import highlight_reel as hr_mod
+        compiled = hr_mod.compile_highlight_reel(render_manifest, cfg, video_encoder)
+        if compiled:
+            render_manifest.insert(0, compiled)
 
     # Step 7 — Inject source metadata for attribution & safety tracking
     for row in render_manifest:

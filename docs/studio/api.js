@@ -256,6 +256,65 @@ const StudioAPI = (() => {
     return connection;
   }
 
+  // ---- Review, Hook Editor, Schedule & Gambar AI ----
+  async function fetchJobCandidates(jobId) {
+    return request(`/api/jobs/${encodeURIComponent(jobId)}/candidates`);
+  }
+
+  async function submitJobReview(jobId, clips) {
+    return request(`/api/jobs/${encodeURIComponent(jobId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ clips }),
+    });
+  }
+
+  async function updateClipHook(jobId, rank, hookPayload) {
+    return request(`/api/jobs/${encodeURIComponent(jobId)}/clips/${encodeURIComponent(rank)}/hook`, {
+      method: 'POST',
+      body: JSON.stringify(hookPayload),
+    });
+  }
+
+  async function fetchSchedules(params = {}) {
+    const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
+    return request(`/api/schedule${qs ? `?${qs}` : ''}`);
+  }
+
+  async function createSchedule(payload) {
+    return request('/api/schedule', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async function createBulkSchedule(payload) {
+    return request('/api/schedule/bulk', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async function deleteSchedule(postId) {
+    return request(`/api/schedule/${encodeURIComponent(postId)}`, { method: 'DELETE' });
+  }
+
+  async function publishSchedule(postId, dryRun = false) {
+    return request(`/api/schedule/${encodeURIComponent(postId)}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ dry_run: dryRun }),
+    });
+  }
+
+  async function fetchImageTemplates() {
+    return request('/api/images/templates');
+  }
+
+  async function fetchImages() {
+    return request('/api/images');
+  }
+
+  async function generateImages(payload) {
+    return request('/api/images/generate', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async function deleteImage(imageId) {
+    return request(`/api/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
+  }
+
   // ---- Server Shutdown ----
   async function shutdownServer() {
     return request('/api/shutdown', { method: 'POST' });
@@ -275,6 +334,18 @@ const StudioAPI = (() => {
     fetchJob,
     createJob,
     deleteJob,
+    fetchJobCandidates,
+    submitJobReview,
+    updateClipHook,
+    fetchSchedules,
+    createSchedule,
+    createBulkSchedule,
+    deleteSchedule,
+    publishSchedule,
+    fetchImageTemplates,
+    fetchImages,
+    generateImages,
+    deleteImage,
     fetchSettings,
     updateSettings,
     uploadYoutubeCookies,
@@ -315,7 +386,7 @@ function escapeHtml(value) {
 /** Known API status codes stay unchanged; only their display labels are localized. */
 function statusKey(status, cancelRequested = false) {
   if (cancelRequested && !['completed', 'failed', 'cancelled'].includes(status)) return 'status.cancelling';
-  return ['queued', 'downloading', 'transcribing', 'analyzing', 'rendering', 'completed', 'failed', 'cancelled'].includes(status)
+  return ['queued', 'downloading', 'transcribing', 'analyzing', 'awaiting_review', 'rendering', 'completed', 'failed', 'cancelled'].includes(status)
     ? `status.${status}` : 'common.message';
 }
 

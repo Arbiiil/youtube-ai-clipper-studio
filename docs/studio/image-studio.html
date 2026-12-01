@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <script src="i18n.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title data-i18n="images.title">AI Image Studio — OSC Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="studio.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <script>if (localStorage.getItem('theme') === 'dark') document.documentElement.classList.add('dark');</script>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 font-sans">
+  <div id="mobile-overlay" class="mobile-overlay hidden" onclick="closeSidebar()"></div>
+  <div class="studio-layout">
+    <aside id="sidebar" class="studio-sidebar">
+      <div class="sidebar-brand">
+        <h2 class="font-bold text-lg">🎬 OSC Studio</h2>
+        <p class="text-xs text-slate-400" data-i18n="nav.tagline">AI Auto-Clipper · Remote GPU</p>
+      </div>
+      <nav class="sidebar-nav">
+        <a href="index.html" class="sidebar-link"><i data-lucide="layout-dashboard" class="nav-icon"></i><span data-i18n="nav.dashboard">Dashboard</span></a>
+        <a href="new-job.html" class="sidebar-link"><i data-lucide="plus-circle" class="nav-icon"></i><span data-i18n="nav.newJob">New Job</span></a>
+        <a href="schedule.html" class="sidebar-link"><i data-lucide="calendar-clock" class="nav-icon"></i><span data-i18n="nav.schedule">Scheduler</span></a>
+        <a href="image-studio.html" class="sidebar-link active"><i data-lucide="image" class="nav-icon"></i><span data-i18n="nav.images">AI Image</span></a>
+        <a href="settings.html" class="sidebar-link"><i data-lucide="settings" class="nav-icon"></i><span data-i18n="nav.settings">Settings</span></a>
+      </nav>
+      <div class="connect-panel">
+        <div class="language-picker">
+          <label for="studio-language" data-i18n="language">Language</label>
+          <select id="studio-language" data-language-select onchange="StudioI18n.setLanguage(this.value)">
+            <option value="en" lang="en">EN · English</option>
+            <option value="id" lang="id">ID · Bahasa Indonesia</option>
+          </select>
+        </div>
+        <div class="flex items-center gap-2 mb-2">
+          <span id="connect-dot" class="connect-dot offline"></span>
+          <span id="connect-label" class="text-xs text-slate-500 truncate flex-1" data-i18n="connection.offline">Not connected</span>
+        </div>
+        <button id="connect-btn" onclick="showConnectModal()" class="w-full text-xs font-medium px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700" data-i18n="common.connect">Connect</button>
+      </div>
+    </aside>
+    <main class="studio-main">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+        <h1 class="text-2xl sm:text-3xl font-bold mb-1" data-i18n="images.heading">AI Image Studio</h1>
+        <p class="text-sm text-slate-500 dark:text-slate-400 mb-6" data-i18n="images.subtitle">Turn one sentence or product photo into studio visuals & thumbnails — 100% free with no credits/membership.</p>
+
+        <div class="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 mb-6">
+          <div class="text-xs font-semibold mb-2 text-slate-500" data-i18n="images.templates">Ready-to-Use Templates</div>
+          <div id="img-templates" class="flex flex-wrap gap-2 mb-4"></div>
+          <textarea id="img-prompt" rows="3" class="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent text-sm mb-3" placeholder="Foto produk kopi susu di meja kayu, cahaya pagi yang hangat..."></textarea>
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 text-sm">
+            <select id="img-ratio" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent">
+              <option value="auto">Auto</option>
+              <option value="1:1">1:1</option>
+              <option value="9:16">9:16</option>
+              <option value="16:9">16:9</option>
+              <option value="4:5">4:5</option>
+              <option value="3:4">3:4</option>
+            </select>
+            <select id="img-quality" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent">
+              <option value="standard">Standard</option>
+              <option value="hd">HD</option>
+            </select>
+            <select id="img-count" class="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent">
+              <option value="1">1 image</option>
+              <option value="2">2 images</option>
+              <option value="3">3 images</option>
+              <option value="4">4 images</option>
+            </select>
+            <label class="flex items-center gap-2 text-xs px-2"><input id="img-enhance" type="checkbox" checked> ✨ Enhance Prompt</label>
+          </div>
+          <button id="img-gen-btn" onclick="runImageGenerate()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium" data-i18n="images.generateBtn">Generate Image</button>
+        </div>
+
+        <h2 class="text-base font-bold mb-3" data-i18n="images.historyHeading">Generated Gallery</h2>
+        <div id="img-gallery" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+    </main>
+  </div>
+  <script src="api.js"></script>
+  <script>
+    async function loadImageStudio() {
+      if (!StudioAPI.isConfigured()) return;
+      try {
+        const [tplData, histData] = await Promise.all([StudioAPI.fetchImageTemplates(), StudioAPI.fetchImages()]);
+        const tplBox = document.getElementById('img-templates');
+        tplBox.innerHTML = (tplData.templates || []).map(t => `
+          <button type="button" onclick="applyImgTemplate(${JSON.stringify(t.prompt)}, ${JSON.stringify(t.ratio || 'auto')})" class="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs hover:bg-slate-100 dark:hover:bg-slate-800">${escapeHtml(t.name)}</button>
+        `).join('');
+        const base = StudioAPI.getBackendUrl();
+        const gal = document.getElementById('img-gallery');
+        gal.innerHTML = (histData.items || []).map(it => `
+          <div class="rounded-xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            ${it.urls?.[0] ? `<img src="${escapeHtml(base + it.urls[0])}" alt="${escapeHtml(it.prompt)}" class="w-full h-56 object-cover">` : ''}
+            <div class="p-3">
+              <div class="text-xs font-medium line-clamp-2 mb-2">${escapeHtml(it.prompt)}</div>
+              <div class="flex justify-between items-center text-xs text-slate-500">
+                <span>${escapeHtml(it.ratio)} · ${escapeHtml(it.engine)}</span>
+                <button onclick="removeImg('${escapeHtml(it.id)}')" class="text-red-500">🗑️</button>
+              </div>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    function applyImgTemplate(prompt, ratio) {
+      document.getElementById('img-prompt').value = prompt;
+      document.getElementById('img-ratio').value = ratio;
+    }
+    async function runImageGenerate() {
+      const prompt = document.getElementById('img-prompt').value.trim();
+      if (!prompt) return;
+      const btn = document.getElementById('img-gen-btn');
+      btn.disabled = true;
+      try {
+        await StudioAPI.generateImages({
+          prompt,
+          ratio: document.getElementById('img-ratio').value,
+          quality: document.getElementById('img-quality').value,
+          count: parseInt(document.getElementById('img-count').value, 10) || 1,
+          enhance: document.getElementById('img-enhance').checked,
+        });
+        await loadImageStudio();
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    async function removeImg(id) { await StudioAPI.deleteImage(id); loadImageStudio(); }
+    document.addEventListener('DOMContentLoaded', () => { lucide.createIcons(); loadImageStudio(); });
+    window.addEventListener('studio:connected', loadImageStudio);
+  </script>
+</body>
+</html>

@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 TERMINAL_STATES = {
     JobStatus.COMPLETED.value, JobStatus.FAILED.value, JobStatus.CANCELLED.value,
 }
+RESTART_SAFE_STATES = TERMINAL_STATES | {JobStatus.AWAITING_REVIEW.value}
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +103,7 @@ def _load() -> None:
             for key in ("created_at", "updated_at"):
                 if isinstance(entry.get(key), str):
                     entry[key] = datetime.fromisoformat(entry[key])
-            if entry.get("status") not in TERMINAL_STATES:
+            if entry.get("status") not in RESTART_SAFE_STATES:
                 entry["status"] = JobStatus.FAILED.value
                 entry["error"] = "Backend restarted before this job finished. Reuse the job to retry."
                 entry["updated_at"] = _now()
@@ -153,6 +154,7 @@ def create_job(
             "config": config or {},
             "progress": None,
             "clips": [],
+            "candidate_clips": [],
             "ai_meta": None,
             "error": None,
             "cancel_requested": False,
@@ -231,6 +233,27 @@ def set_error(job_id: str, error: str) -> None:
 def set_clips(job_id: str, clips: list[ClipDetail]) -> None:
     """Store rendered clip details."""
     update_job(job_id, clips=clips, status=JobStatus.COMPLETED.value)
+
+
+def set_candidates(job_id: str, candidates: list[dict], message: str = "") -> None:
+    """Pause job in awaiting_review with candidate clips ready for user selection."""
+    msg = message or f"{len(candidates)} kandidat klip siap direview sebelum dirender."
+    with _lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            return
+        job["candidate_clips"] = copy.deepcopy(candidates)
+        job["status"] = JobStatus.AWAITING_REVIEW.value
+        job["updated_at"] = _now()
+        job["progress"] = JobProgressEvent(
+            step="review",
+            step_number=4,
+            total_steps=7,
+            message=msg,
+            percent=55.0,
+        )
+        job.setdefault("log", []).append(f"[review] {msg}")
+        _persist()
 
 
 def request_cancel(job_id: str) -> bool:

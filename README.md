@@ -63,6 +63,12 @@
 | **Podcast Split-Screen** | Auto speaker diarization via **Pyannote** with top-bottom split-screen layout for podcasts (9:16). Supports **3+ speakers across multiple scenes** with per-speaker frozen frame fallback |
 | **Podcast Camera Switch** | Auto active-speaker detection with scene-aware switching — full 9:16 crop focuses on whoever is talking; blurred pillarbox only when speakers in the same scene talk simultaneously (9:16) |
 | **AI Voice-Over** | Converts auto-clips into original commentary/reaction videos using **Gemini** (script generation) and **edge-tts** (free text-to-speech), complete with audio ducking, text override, and ambient edge glow |
+| **Highlight Reel Mode** | Sports & action highlight curation with OpenCV **ball/action motion-centroid tracking**, optional **Scoreboard overlay**, and compiled reel export (`--job-mode highlight_reel`) |
+| **Story Recap Mode** | Summarizes a full long video into one cohesive narrated short video with AI narrator (`edge-tts`), scene stitching, and burned-in subtitles (`--job-mode story_recap`) |
+| **Pre-Render Review Mode** | Pause after AI curation to inspect **Virality Scores**, keep/discard clips, edit titles/hooks, and render only approved clips |
+| **Hook Templates & Quick Editor** | Ready-to-use visual hooks (`quote`, `typewriter`, `breaking_news`, `scoreboard`) + synthesized audio hook SFX (`whoosh`, `typewriter`, `news_chime`, `whistle`) editable without a timeline |
+| **5-Platform Scheduler & Captions** | Auto-generated captions for **YouTube, TikTok, Instagram, Facebook, and Threads** plus bulk daily scheduling & publish pack export |
+| **Gambar AI Studio** | Free product mockup, ad visual, and thumbnail generator with templates, `@gambar1` reference photos, and prompt enhance (no credits/membership) |
 
 ## 📋 Prerequisites
 

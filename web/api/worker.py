@@ -169,12 +169,15 @@ def _clips_from_manifest(job_id: str, manifest: list[dict]) -> list[ClipDetail]:
             filename = os.path.basename(entry.get("output_file") or entry.get("video_path") or "")
             if not filename:
                 continue
+            thm_path = entry.get("thumbnail_path") or ""
+            thm_name = os.path.basename(thm_path) if thm_path and os.path.isfile(thm_path) else None
             clips.append(ClipDetail(
                 rank=entry.get("rank", 0), viral_score=entry.get("viral_score"),
                 title=entry.get("title_indonesia", ""), title_en=entry.get("title_inggris", ""),
                 filename=filename, duration=entry.get("duration"),
                 start_time=entry.get("start_time"), end_time=entry.get("end_time"),
                 download_url=f"/api/outputs/{quote(job_id, safe='')}/{quote(filename, safe='')}",
+                thumbnail_url=(f"/api/outputs/{quote(job_id, safe='')}/{quote(thm_name, safe='')}" if thm_name else None),
                 metadata=entry,
             ))
         except (ValueError, TypeError) as exc:
@@ -350,6 +353,14 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
                 compute_type=cfg.whisper_compute_type,
             )
 
+        # Persist transcript segments for Pre-Render Review resume & Quick Hook Editor
+        seg_cache_path = os.path.join(cfg.outputs_dir, "transcript_segments.json")
+        try:
+            with open(seg_cache_path, "w", encoding="utf-8") as f:
+                json.dump(data_segmen, f, ensure_ascii=False)
+        except OSError:
+            pass
+
         store.update_progress(
             job_id,
             step="transcribe",
@@ -360,6 +371,58 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
         )
 
         _check_cancelled(job_id)
+        job_mode = str(getattr(cfg, "job_mode", "clipper") or "clipper").lower()
+
+        # --- Special Mode: Story Recap ("Video panjang jadi satu cerita") ---
+        if job_mode == "story_recap":
+            trace.begin("analyze")
+            store.set_status(job_id, JobStatus.ANALYZING)
+            store.update_progress(
+                job_id,
+                step="analyze",
+                step_number=3,
+                total_steps=7,
+                message="Menyusun naskah & alur Story Recap dengan AI...",
+                percent=42.0,
+            )
+            import cv2
+            from clipping import story_recap as story_recap_mod, studio
+
+            cap_sr = cv2.VideoCapture(cfg.file_video_asli)
+            sr_fps = cap_sr.get(cv2.CAP_PROP_FPS) or 30.0
+            sr_frames = cap_sr.get(cv2.CAP_PROP_FRAME_COUNT) or 0
+            sr_h = int(cap_sr.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
+            cap_sr.release()
+            sr_dur = (sr_frames / sr_fps) if sr_fps > 0 and sr_frames > 0 else 0.0
+
+            plan = story_recap_mod.generate_story_recap_plan(transkrip_lengkap, cfg, video_duration=sr_dur)
+            with open(os.path.join(cfg.outputs_dir, "story_recap_plan.json"), "w", encoding="utf-8") as f:
+                json.dump(plan, f, indent=2, ensure_ascii=False)
+
+            _check_cancelled(job_id)
+            trace.begin("render")
+            store.set_status(job_id, JobStatus.RENDERING)
+            store.update_progress(
+                job_id,
+                step="render",
+                step_number=6,
+                total_steps=7,
+                message="Merender Story Recap (narator AI + adegan + subtitle)...",
+                percent=68.0,
+            )
+            _, target_h_sr = studio._get_render_dims(cfg, cfg.pilihan_rasio, source_h=sr_h)
+            video_encoder = studio.detect_video_encoder(cfg, target_h=target_h_sr)
+            recap_item = story_recap_mod.render_story_recap(plan, cfg, video_encoder)
+            render_manifest = [recap_item]
+            manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(render_manifest, f, ensure_ascii=False, indent=2)
+            clips = _clips_from_manifest(job_id, render_manifest)
+            store.finish_job(job_id, clips=clips, error=None if clips else "Story Recap gagal dirender.")
+            trace.finish()
+            trace.terminal("completed" if clips else "failed", count=len(clips))
+            return
+
         # --- Step 3: AI Analysis ---
         trace.begin("analyze")
         store.set_status(job_id, JobStatus.ANALYZING)
@@ -380,6 +443,13 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
             with open(gemini_output_path, "r", encoding="utf-8") as f:
                 hasil_json = json.load(f)
             save_run_metadata(cfg, cached=True)
+        elif job_mode == "highlight_reel" and len((transkrip_lengkap or "").strip()) < 40:
+            from clipping import highlight_reel as hr_mod
+            hasil_json = hr_mod.build_action_fallback_clips(
+                cfg.file_video_asli, num_clips=cfg.jumlah_clip, cfg=cfg
+            )
+            with open(gemini_output_path, "w", encoding="utf-8") as f:
+                json.dump(hasil_json, f, indent=4, ensure_ascii=False)
         else:
             try:
                 hasil_json = engine.analyze_with_ai(transkrip_lengkap, cfg)
@@ -438,6 +508,20 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
             message="Metadata dinormalisasi.",
             percent=55.0,
         )
+
+        # --- Optional Step 4.2: Pause for Pre-Render Review ("Cek dulu sebelum dirender") ---
+        if getattr(cfg, "review_before_render", False):
+            candidates_path = os.path.join(cfg.outputs_dir, "candidate_clips.json")
+            with open(candidates_path, "w", encoding="utf-8") as f:
+                json.dump(hasil_json, f, indent=2, ensure_ascii=False)
+            store.set_candidates(
+                job_id,
+                hasil_json,
+                message=f"Review dulu aktif: {len(hasil_json)} kandidat klip siap dipilih sebelum dirender.",
+            )
+            trace.finish()
+            log_event("job_awaiting_review", component="worker", job_id=job_id, stage="review", count=len(hasil_json))
+            return
 
         # --- Step 4.5: AI Voice-Over Commentary (optional, edge-tts) ---
         if getattr(cfg, "voiceover", False):
@@ -634,6 +718,13 @@ def _run_pipeline_sync(job_id: str, payload: dict) -> None:
                 json.dump(render_manifest, f, ensure_ascii=False, indent=2)
             _check_cancelled(job_id)
 
+        # --- Optional Compiled Highlight Reel ---
+        if job_mode == "highlight_reel" and getattr(cfg, "compile_reel", False):
+            from clipping import highlight_reel as hr_mod
+            compiled = hr_mod.compile_highlight_reel(render_manifest, cfg, video_encoder)
+            if compiled:
+                render_manifest.insert(0, compiled)
+
         # --- Save manifest ---
         trace.begin("finalize")
         manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
@@ -709,3 +800,205 @@ async def submit_job(job_id: str, payload: dict) -> None:
             _tasks.pop(job_id, None)
 
     task.add_done_callback(_forget)
+
+
+def _run_render_selected_sync(job_id: str, payload: dict, selected_clips: list[dict]) -> None:
+    """Render user-approved candidate clips after Pre-Render Review."""
+    render_manifest: list[dict] = []
+    trace = _JobTrace(job_id)
+    token = job_context.set(job_id)
+    try:
+        trace.begin("review_render_prepare")
+        _check_cancelled(job_id)
+        cfg = build_config_from_payload(payload, job_id, env_overrides=_settings_env)
+
+        seg_cache_path = os.path.join(cfg.outputs_dir, "transcript_segments.json")
+        data_segmen: list[dict] = []
+        if os.path.isfile(seg_cache_path):
+            with open(seg_cache_path, "r", encoding="utf-8") as f:
+                data_segmen = json.load(f)
+
+        from clipping import studio, hook_manager
+
+        store.set_status(job_id, JobStatus.RENDERING)
+        store.update_progress(
+            job_id,
+            step="render",
+            step_number=6,
+            total_steps=7,
+            message=f"Menyiapkan rendering {len(selected_clips)} klip terpilih...",
+            percent=60.0,
+        )
+
+        os.environ["OSC_VIDEO_SCALE_ALGO"] = str(getattr(cfg, "video_scale_algo", "lanczos"))
+        import cv2
+        cap_e = cv2.VideoCapture(cfg.file_video_asli)
+        src_h_e = int(cap_e.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
+        cap_e.release()
+        _, target_h_e = studio._get_render_dims(cfg, cfg.pilihan_rasio, source_h=src_h_e)
+        video_encoder = studio.detect_video_encoder(cfg, target_h=target_h_e)
+
+        file_glitch_ts = None
+        if cfg.use_hook_glitch:
+            file_glitch_ts = studio.siapkan_glitch_video(
+                cfg.pilihan_rasio, cfg, video_encoder, source_h=src_h_e
+            )
+
+        custom_hook_path = hook_manager.download_custom_hook(cfg) if getattr(cfg, "hook_source", None) else None
+        total_clips = len(selected_clips)
+        trace.begin("render")
+
+        for idx, klip in enumerate(sorted(selected_clips, key=lambda x: x["rank"])):
+            _check_cancelled(job_id)
+            clip_num = idx + 1
+            store.update_progress(
+                job_id,
+                step="render",
+                step_number=6,
+                total_steps=7,
+                message=f"Merender klip terpilih {clip_num}/{total_clips}...",
+                percent=60.0 + (35.0 * clip_num / max(1, total_clips)),
+            )
+            if custom_hook_path:
+                klip["custom_hook_info"] = {"file_path": custom_hook_path}
+            hasil_render = studio.proses_klip(
+                klip["rank"],
+                klip,
+                cfg.pilihan_rasio,
+                file_glitch_ts,
+                data_segmen,
+                cfg,
+                video_encoder,
+            )
+            if not isinstance(hasil_render, dict):
+                hasil_render = {"rank": klip["rank"], "status": "failed", "error": "Renderer returned no result"}
+            render_manifest.append(hasil_render)
+            manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(render_manifest, f, ensure_ascii=False, indent=2)
+            _check_cancelled(job_id)
+
+        if str(getattr(cfg, "job_mode", "clipper")).lower() == "highlight_reel" and getattr(cfg, "compile_reel", False):
+            from clipping import highlight_reel as hr_mod
+            compiled = hr_mod.compile_highlight_reel(render_manifest, cfg, video_encoder)
+            if compiled:
+                render_manifest.insert(0, compiled)
+
+        manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump(render_manifest, f, ensure_ascii=False, indent=2)
+
+        clips = _clips_from_manifest(job_id, render_manifest)
+        failed_count = max(0, total_clips - len(clips))
+        error = f"{failed_count}/{total_clips} klip gagal dirender." if failed_count else None
+        store.finish_job(job_id, clips=clips, error=error)
+        trace.finish()
+        trace.terminal("failed" if failed_count else "completed", count=len(clips))
+    except JobCancelled:
+        trace.finish("cancelled")
+        store.finish_job(job_id, clips=_clips_from_manifest(job_id, render_manifest))
+        trace.terminal("cancelled")
+    except Exception as exc:
+        trace.finish("failed", error=exc)
+        trace.terminal("failed", error=exc)
+        store.finish_job(job_id, clips=_clips_from_manifest(job_id, render_manifest), error=f"{type(exc).__name__}: {exc}")
+    finally:
+        job_context.reset(token)
+
+
+async def submit_review_render(job_id: str, payload: dict, selected_clips: list[dict]) -> None:
+    """Queue rendering for user-approved candidate clips."""
+    if is_job_active(job_id):
+        raise ValueError("Job is already running")
+
+    async def _run():
+        try:
+            async with _semaphore:
+                _running_jobs.add(job_id)
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(
+                    _executor, _run_render_selected_sync, job_id, payload, selected_clips
+                )
+        finally:
+            _running_jobs.discard(job_id)
+
+    task = asyncio.create_task(_run())
+    _tasks[job_id] = task
+    task.add_done_callback(lambda t: _tasks.pop(job_id, None) if _tasks.get(job_id) is t else None)
+
+
+def _run_clip_hook_rerender_sync(job_id: str, payload: dict, rank: int, hook_update: dict) -> None:
+    """Re-render a single clip with an updated hook template configuration."""
+    token = job_context.set(job_id)
+    try:
+        cfg = build_config_from_payload(payload, job_id, env_overrides=_settings_env)
+        manifest_path = os.path.join(cfg.outputs_dir, "render_manifest.json")
+        if not os.path.isfile(manifest_path):
+            raise ValueError("render_manifest.json tidak ditemukan untuk job ini.")
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+
+        target_idx = next((i for i, e in enumerate(manifest) if int(e.get("rank", -1)) == int(rank)), None)
+        if target_idx is None:
+            raise ValueError(f"Klip Rank {rank} tidak ditemukan di manifest.")
+
+        clip_entry = dict(manifest[target_idx])
+        clip_entry["hook_template_config"] = dict(hook_update)
+
+        seg_cache_path = os.path.join(cfg.outputs_dir, "transcript_segments.json")
+        data_segmen: list[dict] = []
+        if os.path.isfile(seg_cache_path):
+            with open(seg_cache_path, "r", encoding="utf-8") as f:
+                data_segmen = json.load(f)
+
+        from clipping import studio
+        import cv2
+
+        store.set_status(job_id, JobStatus.RENDERING)
+        store.update_progress(
+            job_id, step="render", step_number=6, total_steps=7,
+            message=f"Memperbarui Hook Template ({hook_update.get('template')}) untuk Klip #{rank}...",
+            percent=75.0,
+        )
+        cap_e = cv2.VideoCapture(cfg.file_video_asli)
+        src_h_e = int(cap_e.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
+        cap_e.release()
+        _, target_h_e = studio._get_render_dims(cfg, cfg.pilihan_rasio, source_h=src_h_e)
+        video_encoder = studio.detect_video_encoder(cfg, target_h=target_h_e)
+        file_glitch_ts = studio.siapkan_glitch_video(cfg.pilihan_rasio, cfg, video_encoder, source_h=src_h_e) if cfg.use_hook_glitch else None
+
+        updated_render = studio.proses_klip(
+            rank, clip_entry, cfg.pilihan_rasio, file_glitch_ts, data_segmen, cfg, video_encoder
+        )
+        if isinstance(updated_render, dict):
+            manifest[target_idx] = updated_render
+            with open(manifest_path, "w", encoding="utf-8") as f:
+                json.dump(manifest, f, ensure_ascii=False, indent=2)
+
+        clips = _clips_from_manifest(job_id, manifest)
+        store.finish_job(job_id, clips=clips, error=None)
+    except Exception as exc:
+        store.finish_job(job_id, error=f"Gagal memperbarui hook klip #{rank}: {exc}")
+    finally:
+        job_context.reset(token)
+
+
+async def submit_clip_hook_rerender(job_id: str, payload: dict, rank: int, hook_update: dict) -> None:
+    """Queue a single-clip re-render after Quick Hook Editor changes."""
+    if is_job_active(job_id):
+        raise ValueError("Job is already running")
+
+    async def _run():
+        try:
+            async with _semaphore:
+                _running_jobs.add(job_id)
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(
+                    _executor, _run_clip_hook_rerender_sync, job_id, payload, rank, hook_update
+                )
+        finally:
+            _running_jobs.discard(job_id)
+
+    task = asyncio.create_task(_run())
+    _tasks[job_id] = task
+    task.add_done_callback(lambda t: _tasks.pop(job_id, None) if _tasks.get(job_id) is t else None)

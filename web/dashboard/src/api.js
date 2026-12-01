@@ -167,3 +167,139 @@ export function createSSEConnection(jobId, onMessage) {
 
   return eventSource
 }
+
+// ---- Pre-Render Review & Quick Hook Editor ----
+export async function fetchJobCandidates(jobId) {
+  const res = await fetch(`${API_BASE}/jobs/${jobId}/candidates`)
+  if (!res.ok) throw new Error('Failed to fetch candidates')
+  return res.json()
+}
+
+export async function submitJobReview(jobId, clips) {
+  const res = await fetch(`${API_BASE}/jobs/${jobId}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clips }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to submit review')
+  }
+  return res.json()
+}
+
+export async function updateClipHook(jobId, rank, hookPayload) {
+  const res = await fetch(`${API_BASE}/jobs/${jobId}/clips/${rank}/hook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(hookPayload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to update hook')
+  }
+  return res.json()
+}
+
+// ---- 5-Platform Posting Scheduler ----
+export async function fetchSchedules(params = {}) {
+  const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v))
+  const res = await fetch(`${API_BASE}/schedule${qs.toString() ? `?${qs}` : ''}`)
+  if (!res.ok) throw new Error('Failed to fetch schedule')
+  return res.json()
+}
+
+export async function createSchedule(payload) {
+  const res = await fetch(`${API_BASE}/schedule`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to schedule post')
+  }
+  return res.json()
+}
+
+export async function createBulkSchedule(payload) {
+  const res = await fetch(`${API_BASE}/schedule/bulk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to bulk schedule')
+  }
+  return res.json()
+}
+
+export async function updateSchedule(postId, payload) {
+  const res = await fetch(`${API_BASE}/schedule/${postId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('Failed to update schedule')
+  return res.json()
+}
+
+export async function deleteSchedule(postId) {
+  const res = await fetch(`${API_BASE}/schedule/${postId}`, { method: 'DELETE' })
+  if (!res.ok) throw new Error('Failed to delete schedule')
+  return res.json()
+}
+
+export async function publishSchedule(postId, dryRun = false) {
+  const res = await fetch(`${API_BASE}/schedule/${postId}/publish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dry_run: dryRun }),
+  })
+  if (!res.ok) throw new Error('Failed to publish schedule')
+  return res.json()
+}
+
+// ---- Gambar AI Studio ----
+export async function fetchImageTemplates() {
+  const res = await fetch(`${API_BASE}/images/templates`)
+  if (!res.ok) throw new Error('Failed to load image templates')
+  return res.json()
+}
+
+export async function fetchImages() {
+  const res = await fetch(`${API_BASE}/images`)
+  if (!res.ok) throw new Error('Failed to load image history')
+  return res.json()
+}
+
+export async function uploadReferenceImage(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const res = await fetch(`${API_BASE}/images/upload-ref`, { method: 'POST', body: formData })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Failed to upload reference image')
+  }
+  return res.json()
+}
+
+export async function generateImages(payload) {
+  const res = await fetch(`${API_BASE}/images/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || 'Image generation failed')
+  }
+  return res.json()
+}
+
+export async function deleteImage(imageId) {
+  const res = await fetch(`${API_BASE}/images/${imageId}`, { method: 'DELETE' })
+  if (!res.ok) throw new Error('Failed to delete image')
+  return res.json()
+}

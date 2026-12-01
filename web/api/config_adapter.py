@@ -291,6 +291,23 @@ def build_config_from_payload(
         sources_json_path=None,
         story_output_dir=None,
         skip_download=False,
+        # Creative Modes, Review Before Render, Hook Templates & Motion Tracking
+        job_mode=payload.get("job_mode", "clipper"),
+        tracking_mode=payload.get("tracking_mode", "face"),
+        compile_reel=bool(payload.get("compile_reel", False)),
+        review_before_render=bool(payload.get("review_before_render", False)),
+        hook_template=payload.get("hook_template", "none"),
+        hook_template_text=payload.get("hook_template_text", ""),
+        hook_template_subtitle=payload.get("hook_template_subtitle", ""),
+        hook_audio_sfx=payload.get("hook_audio_sfx", "none"),
+        scoreboard_team_a=payload.get("scoreboard_team_a", "HOME"),
+        scoreboard_team_b=payload.get("scoreboard_team_b", "AWAY"),
+        scoreboard_score_a=payload.get("scoreboard_score_a", "0"),
+        scoreboard_score_b=payload.get("scoreboard_score_b", "0"),
+        scoreboard_clock=payload.get("scoreboard_clock", "LIVE"),
+        recap_lang=payload.get("recap_lang", "id"),
+        recap_voice=payload.get("recap_voice"),
+        recap_duration=int(payload.get("recap_duration", 60) or 60),
     )
 
     return cfg
